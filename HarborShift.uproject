@@ -3,6 +3,9 @@
     "EngineAssociation": "5.8",
     "Category": "Games",
     "Description": "Harbor Shift, a puzzle on a container quay",
+    "Plugins": [
+        { "Name": "AndroidFileServer", "Enabled": false }
+    ],
     "Modules": [
         {
             "Name": "HarborShift",
