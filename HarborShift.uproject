@@ -1,0 +1,13 @@
+{
+    "FileVersion": 3,
+    "EngineAssociation": "5.8",
+    "Category": "Games",
+    "Description": "Harbor Shift, a puzzle on a container quay",
+    "Modules": [
+        {
+            "Name": "HarborShift",
+            "Type": "Runtime",
+            "LoadingPhase": "Default"
+        }
+    ]
+}

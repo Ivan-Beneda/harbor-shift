@@ -1,0 +1,22 @@
+Harbor Shift   /   Ivan Beneda   /   Windows x64
+
+Rozbaľ celý priečinok a spusti HarborShift.exe. Prvýkrát môže načítanie trvať dlhšie.
+Vyber dva stohy myšou alebo číslami 1 až 5. Kontajner patrí k rovnakému počtu
+pruhov na móle. Posledné miesto slúži ako dočasná rezerva.
+H navrhne ťah, Enter ho vykoná, Z vráti ťah, R obnoví úroveň.
+Q a E otáčajú kameru, C obnoví pohľad. Šípky vyberú úroveň.
+L prepne jazyk. Esc otvorí menu s ukončením hry a zmenou rozloženia.
+
+Extract the entire folder and start HarborShift.exe. Allow time for first launch.
+Click two bays or press 1 to 5 to transfer the top container. Match the stripes.
+The last bay is temporary storage. H suggests a move, Enter confirms it,
+Z undoes a move and R restarts the shift. Q and E orbit the camera, C recentres.
+Use left and right arrows for levels, L for language, and Esc for the menu.
+
+Source and build notes
+https://github.com/Ivan-Beneda/harbor-shift
+
+Harbor Shift uses Unreal® Engine. Unreal® is a trademark or registered trademark of
+Epic Games, Inc. in the United States of America and elsewhere.
+Unreal® Engine, Copyright 1998 – 2026, Epic Games, Inc. All rights reserved.
+See NOTICES.txt for bundled components.
