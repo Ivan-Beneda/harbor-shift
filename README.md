@@ -8,14 +8,20 @@ Run a dockside crane across twelve 3D container puzzles. Only the top container 
 
 ## Try it
 
-[Download the Windows x64 build](https://github.com/Ivan-Beneda/harbor-shift/releases/latest) and extract the entire folder before launching `HarborShift.exe`. The online portfolio includes a recording captured in the game.
+[Download the Windows x64 build](https://github.com/Ivan-Beneda/harbor-shift/releases/latest) and extract the entire folder before launching `HarborShift.exe`. [Play the browser version](https://ivan-beneda.vezen.chatgpt.site/play/harbor-shift/?lang=en) without installation. The portfolio also has a recording of the Windows game.
 
 - Use the mouse or the number keys **1–5** to choose a source and a destination. Select the same bay to cancel.
 - Press **H** for an optimal next move. **Enter** carries it out. **Z** undoes a move, **R** resets the shift, and the left and right arrows change shifts.
 - **Q** and **E** orbit the scene, **C** recentres the camera, **L** switches language and **Esc** opens the menu. Shuffle changes the starting arrangement at the same optimal distance.
 - The demo solves the current shift automatically. It does not write a personal record.
 
-## How it works
+## Web edition
+
+The browser compiles the very same `Yard.h` to WebAssembly, with a separate Three.js renderer, a keyboard-friendly plan and a server that checks shared solutions lift by lift. The [interactive tugboat model](https://ivan-beneda.vezen.chatgpt.site/play/harbor-shift/?lang=en&model=brizka) was built in Blender. The [browser guide](Web/README.md) includes the data flow, build instructions, editable art and parity tests.
+
+![Brízka alongside a three-bay container yard](docs/browser.webp)
+
+## How the Windows game works
 
 - `Source/HarborShift/Yard.h` is engine-independent C++20. Each cell occupies three bits. Legal transfers are reversible. A breadth-first search from the target builds a table of exact distances and optimal next moves. Levels come from specific distances in this table.
 - `Port.cpp` uses instanced basic shapes grouped by material on each rigid assembly. The view and input conversion project the stack positions onto the screen. A move goes through approach, attachment, lift, travel, lowering and release.

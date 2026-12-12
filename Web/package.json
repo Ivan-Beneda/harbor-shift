@@ -1,0 +1,25 @@
+{
+  "name": "harbor-shift-web",
+  "version": "1.0.0",
+  "author": "Ivan Beneda",
+  "description": "The dockside crane puzzle with the original Unreal C++ rules compiled to WebAssembly.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "compile": "node tools/compile.mjs",
+    "build": "node tools/build.mjs",
+    "start": "node tools/server.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "node --test tests/browser.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.62.1"
+  }
+}

@@ -4,3 +4,7 @@
 *.uasset binary
 *.umap binary
 *.wav binary
+
+*.glb binary
+*.blend binary
+*.wasm binary
