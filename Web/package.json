@@ -1,7 +1,8 @@
 {
   "name": "harbor-shift-web",
   "version": "1.0.0",
-  "author": "Ivan Beneda",
+  "homepage": "https://ivan-beneda.vezen.chatgpt.site/?p=harbor-shift",
+  "repository": "github:Ivan-Beneda/harbor-shift",
   "description": "The dockside crane puzzle with the original Unreal C++ rules compiled to WebAssembly.",
   "type": "module",
   "private": true,

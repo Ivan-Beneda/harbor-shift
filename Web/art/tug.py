@@ -238,6 +238,16 @@ def studio(scene, destination):
                 view.region_3d.view_location = (.13,0,1.05)
                 view.region_3d.view_distance = 6.4
                 view.region_3d.view_perspective = 'ORTHO'
+    # Blender keeps directory values in a fixed-size buffer. Setting only
+    # a shorter relative path can leave bytes from the previous directory.
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            for space in area.spaces:
+                if space.type == 'FILE_BROWSER' and space.params:
+                    params = space.params
+                    params.directory = b'/' * max(64, len(params.directory))
+                    params.directory = b'//'
+                    assert params.directory == b'//'
     bpy.context.preferences.filepaths.save_version = 0
     result = bpy.ops.wm.save_as_mainfile(filepath=str(destination), copy=True,
                                          check_existing=False, compress=True)
@@ -265,7 +275,7 @@ def build(dest, save=False):
     result = bpy.ops.export_scene.gltf(
         filepath=str(dest), check_existing=False, use_selection=True, use_active_scene=True,
         export_animations=False, export_texcoords=False, export_normals=True,
-        export_yup=True, export_copyright="Ivan Beneda · Harbor Shift")
+        export_yup=True, export_copyright="Harbor Shift")
     data = dest.read_bytes()
     assert "FINISHED" in result and struct.unpack("<4sII", data[:12]) == (b"glTF", 2, len(data))
     length = struct.unpack_from("<I", data, 12)[0]

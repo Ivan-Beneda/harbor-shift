@@ -71,7 +71,7 @@ No server account or score table is required. Best unaided results for the stand
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python art/tug.py
 ```
 
-The script verifies closed edges, face normals, a single exported scene, mesh count and triangle count. To also rebuild the editable source, add `-- --blend`. Tested with Blender 5.3.1. The game loop rotates the boat on two axes and feeds its location to the water shader for the wake.
+The script verifies closed edges, face normals, a single exported scene, mesh count and triangle count. To also rebuild the editable source, add `-- --blend`. The studio exporter clears the file browser’s directory buffer before saving. `node --test tests/model.test.mjs` decompresses the scene, checks for home directories and compares the glTF mesh counts. Tested with Blender 5.3.1. The game loop rotates the boat on two axes and feeds its location to the water shader for the wake.
 
 ## Verification
 
