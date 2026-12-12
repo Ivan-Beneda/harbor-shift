@@ -85,13 +85,14 @@ function localize() {
   for (const [id, a, b] of [
     ['prev', 'Predchádzajúca zmena', 'Previous shift'],
     ['next', 'Ďalšia zmena', 'Next shift'],
-    ['levels', 'Vybrať zmenu', 'Select shift'],
     ['turnLeft', 'Otočiť pohľad doľava · Q', 'Orbit left · Q'],
     ['turnRight', 'Otočiť pohľad doprava · E', 'Orbit right · E'],
     ['front', 'Pohľad spredu · C', 'Front view · C'],
     ['menu', 'Pravidlá a možnosti · Esc', 'Rules and options · Esc'],
   ])
     title(id, t(a, b));
+  button('levels').title = t('Vybrať zmenu', 'Select shift');
+  button('levels').setAttribute('aria-description', button('levels').title);
   button('levelCaption').textContent = t('Zmena', 'Shift');
   button('countLabel').textContent = t('Ťahy', 'Lifts');
   button('parLabel').textContent = t('Minimum', 'Par');
