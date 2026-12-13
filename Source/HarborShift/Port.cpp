@@ -18,7 +18,7 @@ constexpr uint32 Gold = 0xFFB32C;
 constexpr uint32 Red = 0xD85134;
 constexpr uint32 Rubber = 0x112732;
 constexpr uint32 Zinc = 0xA4B5AF;
-constexpr uint32 Glass = 0x429CA9;
+constexpr uint32 Glass = 0x286181;
 
 // An instance batch is shared by every shape with the same paint on one rigid body.
 class FAssembly
@@ -28,7 +28,9 @@ public:
     AActor* Body;
     TMap<uint32, UInstancedStaticMeshComponent*> Batches;
 
-    explicit FAssembly(FPort& Scene, bool Fixed = true) : Port(Scene)
+    bool Shadows;
+
+    explicit FAssembly(FPort& Scene, bool Fixed = true, bool Casts = true) : Port(Scene), Shadows(Casts)
     {
         Body = Port.World->SpawnActor<AActor>();
         USceneComponent* Pivot = NewObject<USceneComponent>(Body);
@@ -39,9 +41,9 @@ public:
         if (Fixed) Port.Scenery.Add(Body);
     }
 
-    void Part(bool Round, uint32 RGB, FVector At, FVector Size, FRotator Rotation = FRotator::ZeroRotator)
+    void Part(int Form, uint32 RGB, FVector At, FVector Size, FRotator Rotation = FRotator::ZeroRotator)
     {
-        const uint32 Key = RGB | (Round ? 0x1000000 : 0);
+        const uint32 Key = RGB | (uint32(Form) << 24);
         auto*& Batch = Batches.FindOrAdd(Key);
         if (!Batch)
         {
@@ -51,7 +53,8 @@ public:
             Batch->SetMobility(EComponentMobility::Movable);
             Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Batch->SetCanEverAffectNavigation(false);
-            Batch->SetStaticMesh(Round ? Port.Drum : Port.Cube);
+            Batch->SetStaticMesh(Form == 2 ? Port.Cone : Form == 1 ? Port.Drum : Port.Cube);
+            Batch->SetCastShadow(Shadows);
             auto* Tint = UMaterialInstanceDynamic::Create(Port.Surface, Batch);
             Tint->SetVectorParameterValue(TEXT("Color"), FPort::Ink(RGB));
             Batch->SetMaterial(0, Tint);
@@ -97,17 +100,17 @@ void FPort::Init(APlayerController* Player)
     View = World->SpawnActor<ACameraActor>();
     auto* Lens = View->GetCameraComponent();
     Lens->bConstrainAspectRatio = false;
-    Lens->SetFieldOfView(51.0f);
+    Lens->SetFieldOfView(34.0f);
     Lens->PostProcessSettings.bOverride_AutoExposureMethod = true;
     Lens->PostProcessSettings.AutoExposureMethod = AEM_Manual;
     Lens->PostProcessSettings.bOverride_AutoExposureBias = true;
-    Lens->PostProcessSettings.AutoExposureBias = 0.2f;
+    Lens->PostProcessSettings.AutoExposureBias = -0.15f;
     Lens->PostProcessSettings.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
     Lens->PostProcessSettings.AutoExposureApplyPhysicalCameraExposure = false;
     Player->SetViewTarget(View);
     Lighting();
     Coast();
-    Crane();
+    RigStart = Scenery.Num();
 }
 
 void FPort::Lighting()
@@ -124,83 +127,198 @@ void FPort::Lighting()
         Source->SetActorRotation(Direction);
         Scenery.Add(Source);
     };
-    Sun(FRotator(-47, 33, 0), 6.4f, 0xFFE6C5, true);
-    Sun(FRotator(-24, -120, 0), 3.2f, 0xCCE9FC, false);
-    Sun(FRotator(-18, -38, 0), 1.7f, 0xD6EEFF, false);
+    Sun(FRotator(-51, 36, 0), 5.1f, 0xFFE2BE, true);
+    Sun(FRotator(-25, -124, 0), 3.1f, 0xB6D7FF, false);
+    Sun(FRotator(-20, -32, 0), 2.55f, 0xD5EDFF, false);
+    Sun(FRotator(23, 12, 0), .62f, 0xACF5E9, false);
 }
 
 void FPort::Coast()
 {
-    FAssembly Land(*this);
-    Land.Box(0x158A94, 0,0,-169, 18000,18000,30);
-    FRandomStream Dice(1008);
-    FAssembly Glints(*this);
-    for (int I=0; I<400; ++I)
-    {
-        const double X = Dice.FRandRange(-1650,3300);
-        const double Y = Dice.FRandRange(-3000,3000);
-        Glints.Box((I%9==0) ? 0x9DE1D6 : (I%2?0x37B1B1:0x10727D), X,Y,-151+(I%5)*0.3,
-            Dice.FRandRange(4,17), Dice.FRandRange(32,134), 1.3, (I%3)*3.0);
-    }
-    Shimmer = Glints.Body;
+    FAssembly Background(*this);
+    Background.Box(0x107F8A,0,0,Waterline-30,18000,18000,25);
+    MakeSea(Background.Body);
 
-    // Concrete quay, rubber fenders, walkways and the two crane rails.
-    Land.Box(0x596F74,0,0,-100,640,2010,174);
-    Land.Box(0xB0BAB1,0,0,-15,651,2018,27);
-    for (int I=-5; I<=5; ++I)
+    // Low breakwater, sheds and freight on the far side of the channel.
+    FRandomStream Dice(1008);
+    Background.Box(0x476879,2620,-1250,-95,1120,3740,152);
+    Background.Box(0x91ABB0,2617,-1250,-14,1134,3760,24);
+    for (int I=0; I<20; ++I)
     {
-        Land.Box(0x819491,0,I*181,0,645,3,2);
-        Land.Box(Rubber,-333,I*172,-89,22,82,117);
-        Land.Box(Iron,-347,I*172,-86,8,66,103);
-        Land.Box(Cream,-350,I*172,-53,7,67,13);
+        const double Y=492-I*186;
+        Background.Box(0x224357,2035,Y,-90,26,49,121);
+        Background.Box(0x7C989E,2028,Y,-45,22,44,13);
+    }
+    const uint32 FreightPaint[] = {0x427985,0x366475,0x79A5A4,0xB06247,0xC69057};
+    for (int I=0; I<12; ++I)
+    {
+        const double Y=393-I*276;
+        if (I==2 || I==6) continue;
+        const int Layers=Dice.RandRange(1,2);
+        for (int J=0; J<Layers; ++J)
+        {
+            const uint32 Hue=FreightPaint[Dice.RandRange(0,4)];
+            Background.Box(Hue,2290,Y,51+J*105,156,262,103);
+            for (int Rib=-6; Rib<=6; ++Rib)
+                Background.Box(Hue,2210,Y+Rib*18,51+J*105,5,6,89);
+            Background.Box(0x456470,2206,Y,J*105+2,9,258,5);
+            Background.Box(0xB2B6AD,2206,Y-85,J*105+77,9,37,20);
+        }
+        Background.Cylinder(Iron,2114,Y,12,24,30);
+        Background.Cylinder(0xFAAC49,2114,Y,28,30,7);
+    }
+
+    // A small headland. Tiers of basalt, a daymark and a glazed lantern.
+    FAssembly Light(*this);
+    Lighthouse = Light.Body;
+    const auto Islet=[&](double X, double Y, double R)
+    {
+        Light.Cylinder(0x334F61,X,Y,-125,2.0*R,76);
+        Light.Cylinder(0x56717A,X,Y,-82,1.94*R,39);
+        Light.Cylinder(0x8DAB88,X,Y,-54,1.84*R,22);
+        Light.Cylinder(0xAEC471,X,Y,-39,1.74*R,12);
+        for (int I=0; I<19; ++I)
+        {
+            const double T=I*UE_TWO_PI/19.0;
+            const double Width=Dice.FRandRange(40,108);
+            const double A=X+R*FMath::Cos(T), B=Y+R*FMath::Sin(T);
+            Light.Part(false, I%3==0 ? 0x395460 : 0x647D81, {A,B,-142.0+I%6*4.0},
+                {Width, Width*1.25, Width}, FRotator(12+I%4*3,I*35,14+I%5*7));
+        }
+    };
+    const auto Pine=[&](double X, double Y, double HeightCm)
+    {
+        Light.Cylinder(0x683F30,X,Y,-26,13,39);
+        Light.Part(2,0x1C5554,{X,Y,-13+HeightCm*.29},{HeightCm*.55,HeightCm*.55,HeightCm*.64});
+        Light.Part(2,0x227266,{X,Y,-9+HeightCm*.49},{HeightCm*.43,HeightCm*.43,HeightCm*.57});
+        Light.Part(2,0x55925E,{X,Y,-7+HeightCm*.69},{HeightCm*.34,HeightCm*.34,HeightCm*.53});
+    };
+    const double A = 525;
+    const double B = 1190;
+    Islet(A,B,282);
+    Pine(A+103,B+116,191);
+    Pine(A+135,B+42,155);
+    Pine(A-93,B+138,129);
+    Pine(A-86,B-127,123);
+    Pine(A-128,B-91,74);
+    Light.Cylinder(0x677778,A,B,-18,205,31);
+    Light.Cylinder(Navy,A,B,1,147,19);
+    Light.Cylinder(Cream,A,B,39,119,62);
+    Light.Cylinder(Red,A,B,87,117,43);
+    Light.Cylinder(Cream,A,B,128,112,43);
+    Light.Cylinder(Navy,A,B,153,146,11);
+    Light.Cylinder(0xF5DF86,A,B,181,86,48);
+    for (int I=0; I<8; ++I)
+    {
+        const double T=I*UE_PI/4;
+        Light.Cylinder(Navy,A+43*FMath::Cos(T),B+43*FMath::Sin(T),181,5,50);
+        Light.Cylinder(Navy,A+66*FMath::Cos(T),B+66*FMath::Sin(T),169,4,30);
+        Light.Beam(Navy, {A+66*FMath::Cos(T),B+66*FMath::Sin(T),183},
+            {A+66*FMath::Cos(T+UE_PI/4),B+66*FMath::Sin(T+UE_PI/4),183}, 4);
+    }
+    Light.Cylinder(Red,A,B,206,117,10);
+    Light.Part(2,Red,{A,B,226},{122,122,43});
+    Light.Cylinder(Gold,A,B,249,7,28);
+    Light.Box(Navy,A-59,B,33,7,30,48);
+    Light.Box(Glass,A-61,B,115,8,19,23);
+    Islet(120,-1760,366);
+    for (int I=-2; I<=2; ++I) Pine(I*109+90,-1690+FMath::Cos(I*6.7)*117,141+I*26);
+    Islet(1920,2650,631);
+    for (int I=0; I<14; ++I) Pine(Dice.FRandRange(1770,2210),Dice.FRandRange(2250,2940),Dice.FRandRange(90,244));
+
+    // Brízka, built from the same twelve-finish export as the web game.
+    FAssembly Boat(*this);
+    Tugboat = Boat.Body;
+    BoatTriangles = BuildTug();
+    if (BoatTriangles != 5548)
+    {
+        UE_LOG(LogTemp, Error, TEXT("Incomplete Brizka geometry: %d triangles"), BoatTriangles);
+    }
+    else
+    {
+        UE_LOG(LogTemp, Display, TEXT("Brizka ready. 12 finishes, %d triangles"), BoatTriangles);
+    }
+    FAssembly Trail(*this,true,false);
+    Foam = Trail.Body;
+    for (int S : {-1,1})
+    {
+        Trail.Beam(0xB4EAD8,{S*42.0,191,0},{S*103.0,84,0},5);
+        Trail.Beam(0x6CBEBD,{S*103.0,84,0},{S*119.0,-117,0},7);
+        Trail.Beam(0xD4EFE2,{S*102.0,-126,0},{S*124.0,-218,0},7);
+        Trail.Beam(0x80D4CB,{S*124.0,-218,0},{S*149.0,-423,0},4);
+        for (int I=0; I<19; ++I)
+            Trail.Box(I%3 ? 0x4AB3AF : 0xB5E4D6,S*Dice.FRandRange(9,115),
+                Dice.FRandRange(-454,-181),.2, Dice.FRandRange(3,10), Dice.FRandRange(9,45),1.2,S*9);
+    }
+
+    // Buoys and the little cutter are well clear of the cargo area.
+    for (int I=0; I<2; ++I)
+    {
+        FAssembly Buoy(*this);
+        uint32 Hue=I ? 0x168263 : 0xCC412D;
+        Buoy.Cylinder(Navy,0,0,1,79,20);
+        Buoy.Cylinder(Hue,0,0,19,76,21);
+        Buoy.Cylinder(Cream,0,0,34,73,11);
+        Buoy.Cylinder(Hue,0,0,47,63,18);
+        Buoy.Cylinder(Navy,0,0,68,13,36);
+        Buoy.Cylinder(Gold,0,0,91,23,19);
+        Marker[I] = Buoy.Body;
+        MarkerAt[I] = I ? FVector(112,1095,0) : FVector(527,-1207,0);
+    }
+    FAssembly Skiff(*this);
+    Skiff.Box(Navy,0,0,4,104,235,37);
+    Skiff.Box(Cream,0,0,29,111,247,18);
+    Skiff.Box(0xAF7047,0,0,41,98,220,9);
+    Skiff.Box(0xDFE8DD,0,-13,67,86,102,43);
+    Skiff.Box(Glass,0,-13,98,81,98,23);
+    Skiff.Box(0x34758A,0,-13,114,97,121,11);
+    Skiff.Cylinder(Red,0,-14,151,5,68);
+    Skiff.Box(Gold,0,-35,178,4,43,17);
+    for (int I=-1; I<=1; ++I) Skiff.Cylinder(Rubber,-55,I*70,25,26,12,FRotator(90,0,0));
+    Launch=Skiff.Body;
+    Traffic();
+}
+
+void FPort::Quay()
+{
+    FAssembly Land(*this);
+    const double Edge = EndY + 105;
+    Land.Box(0x496074,0,0,-104,644,2*Edge,179);
+    Land.Box(0xB2BFB7,0,0,-16,653,2*Edge+6,30);
+    Land.Box(0x748990,-326,0,-78,9,2*Edge,80);
+    Land.Box(0x2F4858,-331,0,-127,10,2*Edge,24);
+    const int Spans = Count+5;
+    for (int I=0; I<=Spans; ++I)
+    {
+        const double Y=(Edge-59)*(2.0*I/Spans-1.0);
+        Land.Box(0x84938C,0,Y,0,643,2,2);
+        Land.Box(Rubber,-343,Y,-87,23,77,122);
+        Land.Box(Iron,-356,Y,-86,8,58,102);
+        Land.Box(Cream,-361,Y,-49,5,58,10);
+        Land.Box(Navy,-361,Y,-95,5,48,5);
+        Land.Box(Navy,-361,Y,-114,5,48,5);
     }
     for (int S : {-1,1})
     {
-        Land.Box(0x758586,S*227,0,1.3,54,2015,3);
-        Land.Box(Navy,S*226,0,4,14,2016,6);
-        Land.Box(Zinc,S*226,0,8,8,2016,3);
-        Land.Box(Gold,S*281,0,2,7,2000,3);
-        for (int I=0; I<40; ++I)
-            Land.Box(I%2 ? Navy : Gold,S*323,I*50-975,-5,9,50,21);
-        for (int I=-4; I<=4; ++I)
+        Land.Box(0x6A7E82,S*229,0,1.3,52,2*Edge,3);
+        Land.Box(Navy,S*229,0,4,15,2*Edge,7);
+        Land.Box(Zinc,S*229,0,8,8,2*Edge,4);
+        Land.Box(Gold,S*281,0,2,7,2*Edge-22,3);
+        const int Blocks = 4*Count + 18;
+        const double SpanY = Edge * 2 / Blocks;
+        for (int I=0; I<Blocks; ++I)
         {
-            Land.Cylinder(Navy,S*301,I*217,12,22,23);
-            Land.Cylinder(Gold,S*301,I*217,26,29,9);
+            const double Y = SpanY*(I+.5)-Edge;
+            Land.Box(I%2 ? Navy : Gold,S*324,Y,-6,9,SpanY,22);
+            Land.Box(Iron,S*216,Y,3,11,7,3);
+        }
+        for (int I=0; I<=Count+1; ++I)
+        {
+            const double Y=(Edge-53)*(2.0*I/(Count+1)-1.0);
+            Land.Cylinder(Navy,S*302,Y,11,23,25);
+            Land.Cylinder(Gold,S*302,Y,25,31,9);
         }
     }
-    // A harbour wall and stacked freight behind the main gantry.
-    Land.Box(0x4C7279,2220,0,-92,1150,6600,138);
-    Land.Box(0xA3B4AC,2218,0,-21,1150,6610,17);
-    for (int I=-10; I<=10; ++I)
-    {
-        const int J = Dice.RandRange(1,3);
-        for (int H=0; H<J; ++H)
-        {
-            const uint32 Tints[] = {0x4E828B,0x45747C,0x85A8A2,0xBD7854,0xC4A267};
-            Land.Box(Tints[Dice.RandRange(0,4)],1950,I*274,43+H*116,164,267,112);
-            for (int Rib=-3; Rib<=3; ++Rib)
-                Land.Box(0x486873,1866,I*274+Rib*35,44+H*116,5,4,93);
-        }
-        Land.Box(Rubber,1640,I*274,-112,34,40,130);
-    }
-    // Tugboat. Its hull, deckhouse and mast follow one transform.
-    FAssembly Tug(*this);
-    Tug.Box(0x952F20,0,0,15,160,358,60);
-    Tug.Box(Navy,0,0,50,168,380,46);
-    Tug.Box(Cream,0,0,76,166,378,8);
-    Tug.Box(Red,0,-28,103,114,169,52);
-    Tug.Box(Cream,0,7,150,106,120,54);
-    for (int S : {-1,1})
-    {
-        for (int I=-1; I<=1; ++I) Tug.Box(Navy,54*S,6+I*34,155,4,29,27);
-        for (int I=0; I<4; ++I) Tug.Cylinder(Rubber,86*S,-134+89*I,43,38,12,FRotator(90,0,0));
-    }
-    Tug.Box(Red,0,7,181,125,133,10);
-    Tug.Cylinder(Navy,0,0,207,6,56);
-    Tug.Box(Gold,0,-23,225,3,42,19);
-    Tug.Cylinder(Rubber,0,-119,142,36,142);
-    Tug.Cylinder(Cream,0,-119,187,37,18);
-    Tugboat = Tug.Body;
 }
 
 void FPort::Crane()
@@ -208,50 +326,97 @@ void FPort::Crane()
     FAssembly Gantry(*this);
     for (int S : {-1,1})
     {
-        const double Y = S*891;
+        const double Y = S * EndY;
         for (int Front : {-1,1})
         {
-            Gantry.Box(Navy,Front*226,Y,32,89,146,40);
+            Gantry.Box(Navy,Front*229,Y,33,86,143,41);
             for (int End : {-1,1})
-                Gantry.Cylinder(Rubber,226*Front,Y+End*42,25,48,70,FRotator(90,0,0));
-            Gantry.Beam(Gold,{Front*224.0,Y,51},{Front*53.0,Y,650},48);
-            Gantry.Beam(Red,{Front*224.0,Y,51},{Front*192.0,Y,164},50);
-            Gantry.Beam(Gold,{Front*156.0,Y,270},{Front*53.0,Y*(0.78),633},15);
+            {
+                Gantry.Cylinder(Rubber,229*Front,Y+End*42,25,48,70,FRotator(90,0,0));
+                Gantry.Cylinder(Iron,268*Front,Y+End*42,26,26,12,FRotator(90,0,0));
+            }
+            const FVector Base(Front*224.0,Y,51);
+            const FVector Tip(Front*54.0,Y,Head);
+            Gantry.Beam(Gold,Base,Tip,47);
+            Gantry.Beam(Navy,Base,FMath::Lerp(Base,Tip,.16),50);
+            for (int K : {1,3,5})
+                Gantry.Beam(Gold,FMath::Lerp(Base,Tip,.023*K),FMath::Lerp(Base,Tip,.023*(K+1)),51.2);
+            Gantry.Beam(Gold,FMath::Lerp(Base,Tip,.51),{Front*54.0,Y-S*139.0,Head-9},14);
         }
-        Gantry.Box(Gold,0,Y,268,309,39,26);
-        Gantry.Box(Navy,0,Y,58,469,69,34);
-        Gantry.Box(Navy,0,Y,635,196,95,80);
-        Gantry.Cylinder(Red,0,Y,722,18,51);
-        Gantry.Cylinder(Cream,0,Y,747,19,15);
+        Gantry.Box(Gold,0,Y,Head*.45,309,39,26);
+        Gantry.Box(Navy,0,Y,63,469,69,34);
+        Gantry.Box(Navy,0,Y,Head-12,203,100,74);
+        Gantry.Box(Gold,0,Y,Head+4,205,101,28);
+        Gantry.Cylinder(Red,0,Y,Head+59,15,37);
+        Gantry.Cylinder(Cream,0,Y,Head+79,18,14);
+        for (int I : {-1,1})
+        {
+            Gantry.Box(Navy,0,Y+I*33,Head*.27,5,4,Head*.33);
+            Gantry.Box(Navy,0,Y+I*33,Head*.55,5,4,Head*.39);
+        }
+        for (int J=0; J<13; ++J)
+            Gantry.Box(Iron,-3,Y,93+J*(Head-190)/12,5,69,4);
     }
+
+    // Twin rails and a continuous gold truss, with dark twist-locks below.
     for (int S : {-1,1})
     {
-        Gantry.Box(Gold,S*59,0,649,42,2002,57);
-        Gantry.Box(Navy,S*59,0,682,42,2002,8);
-        Gantry.Box(Cream,S*79,0,637,5,1995,6);
-        Gantry.Box(Gold,S*74,0,720,7,1998,7);
-        for (int I=-15; I<=15; ++I)
-            Gantry.Box(Gold,S*74,I*65,703,6,6,37);
+        Gantry.Box(Gold,S*59,0,Head,42,2*EndY+157,55);
+        Gantry.Box(Navy,S*59,0,Head+32,42,2*EndY+157,10);
+        Gantry.Box(0xE08A23,S*81,0,Head-6,5,2*EndY,25);
+        Gantry.Box(Gold,S*84,0,Head+51,5,2*EndY,5);
+        const int Panels = Count*4+3;
+        const double Width = 2*EndY/Panels;
+        for (int I=0; I<Panels; ++I)
+        {
+            const double Y = -EndY+Width*(I+.5);
+            Gantry.Box(Gold,S*84,Y,Head+41,5,5,24);
+            Gantry.Part(false,0xF9B131,{S*84.0,Y,Head-3},{4,7,37},FRotator(0,0,I%2?34:-34));
+        }
     }
+
+    // The operator stays in a glazed cabin at the left shoulder. Only the
+    // carriage and spreader move, keeping the opening above the board clear.
+    const double Cab = -EndY+31;
+    Gantry.Box(Navy,-179,Cab,Head-108,146,153,16);
+    Gantry.Box(Gold,-179,Cab,Head-82,119,135,40);
+    Gantry.Box(Glass,-180,Cab,Head-28,117,129,76);
+    Gantry.Box(Cream,-181,Cab,Head+14,144,157,15);
+    Gantry.Box(Red,-181,Cab,Head+24,137,159,10);
+    for (int S : {-1,1})
+    {
+        Gantry.Box(Navy,-181,Cab+S*65,Head-29,120,6,79);
+        Gantry.Box(Navy,-240,Cab+S*32,Head-29,5,6,75);
+        Gantry.Box(Navy,-242,Cab+S*59,Head-28,7,7,78);
+        Gantry.Box(Navy,-241,Cab,Head-29+S*35,5,135,5);
+    }
+    Gantry.Cylinder(Navy,-184,Cab-29,Head+48,6,47);
+    Gantry.Cylinder(Cream,-184,Cab-29,Head+68,12,11);
+
     FAssembly Motor(*this);
-    Motor.Box(Navy,0,0,685,211,172,26);
-    Motor.Box(Red,0,0,722,169,135,58);
+    Motor.Box(Navy,0,0,Head+12,212,176,25);
+    Motor.Box(0xF5A720,0,0,Head+39,183,148,52);
+    Motor.Box(Red,0,0,Head+65,143,103,10);
+    Motor.Box(Navy,-91,0,Head+36,7,108,27);
     for (int I=-3; I<=3; ++I)
-        Motor.Box(Navy,-85,I*14,718,4,7,28);
-    Motor.Box(Cream,-121,0,645,86,120,115);
-    Motor.Box(Glass,-125,0,649,86,124,71);
-    Motor.Box(Navy,-172,0,650,8,7,76);
-    Motor.Box(Red,-125,0,704,104,144,14);
-    Motor.Box(Navy,-125,0,583,112,140,11);
+        Motor.Box(Iron,-97,I*13,Head+36,5,6,19);
+    for (int S : {-1,1})
+    {
+        Motor.Box(Gold,S*103,0,Head-14,35,142,58);
+        for (int End : {-1,1})
+        {
+            Motor.Cylinder(Navy,119*S,End*47,Head+3,42,22,FRotator(90,0,0));
+            Motor.Cylinder(0xB7C7BF,129*S,End*47,Head+3,17,7,FRotator(90,0,0));
+            Motor.Box(Cream,118*S,End*48,Head-31,10,19,10);
+        }
+    }
     Truck = Motor.Body;
     FAssembly Lift(*this);
     Lift.Box(Navy,0,0,15,145,202,26);
     Lift.Box(Gold,0,0,27,168,250,27);
     Lift.Box(Navy,0,0,44,74,145,12);
     for (int I=0; I<10; ++I)
-    {
         Lift.Part(false, Rubber, {-85.0, -110.0+I*24.0, 27.0}, {3,13,25}, FRotator(0,0,-28));
-    }
     for (int X : {-1,1})
     for (int Y : {-1,1}) Lift.Box(Red,70*X,116*Y,12,23,21,24);
     Grab = Lift.Body;
@@ -259,11 +424,11 @@ void FPort::Crane()
     for (int X : {-1,1})
     for (int Y : {-1,1}) Cable.Box(Navy,42*X,51*Y,-50,5,5,100);
     Ropes = Cable.Body;
-    FAssembly Cursor(*this);
+    FAssembly Cursor(*this,true,false);
     for (int Side : {-1,1})
     {
-        Cursor.Box(Cream,Side*99,0,17,7,275,9);
-        Cursor.Box(Cream,0,Side*134,17,199,7,9);
+        Cursor.Box(Cream,Side*101,0,17,10,275,9);
+        Cursor.Box(Cream,0,Side*135,17,208,10,9);
     }
     Pointer = Cursor.Body;
 }
@@ -289,12 +454,13 @@ AActor* FPort::Freight(int Color)
         }
     }
     // Marks are redundant with colour, from one to four bars.
-    Bin.Box(Navy,-83,0,0,5,91,60);
+    Bin.Box(Navy,-83,0,0,6,101,63);
     for (int I=0; I<Color; ++I) Bin.Box(Cream,-87, (I-(Color-1)*0.5)*16,0,5,9,36);
     Bin.Box(Cream,-82,-87,27,6,38,28);
+    Bin.Box(0xF9D79A,-84,97,-33,6,16,16);
     for (int I=0; I<4; ++I) Bin.Box(Navy,-86,-99+I*8,27,4,3,18);
     for (int J=-6; J<=6; ++J)
-        Bin.Box(Hull,0,J*17,60,130,8,3);
+        Bin.Box(Hull,0,J*17,61,126,9,4);
     return Bin.Body;
 }
 
@@ -332,7 +498,22 @@ void FPort::Deck()
 void FPort::Rebuild(const Harbor::Shift& Game)
 {
     ClearFreight();
-    Count = Game.Board().Bays();
+    if (Game.Board().Bays() != Count || Game.Board().Depth != Depth)
+    {
+        for (int I=RigStart; I<Scenery.Num(); ++I)
+            if (IsValid(Scenery[I])) Scenery[I]->Destroy();
+        Scenery.SetNum(RigStart);
+        Count = Game.Board().Bays();
+        Depth = Game.Board().Depth;
+        EndY = (Count-1) * Span * .5 + 255;
+        Travel = 17 + Depth * Height + 72;
+        Head = Travel + 193;
+        Lighthouse->SetActorLocation({0.,80.*(Count-3),0.});
+        MarkerAt[1].Y = 1095.+55.*(Count-3);
+        Traffic();
+        Quay();
+        Crane();
+    }
     Deck();
     for (int I=0; I<Count; ++I)
         for (int H=0; H<Game.Board().Height(Game.State,I); ++H)
@@ -341,7 +522,7 @@ void FPort::Rebuild(const Harbor::Shift& Game)
             Bin->SetActorLocation(CargoAt(I,H,Count));
             Crates.Add(Bin);
         }
-    CurrentY = 0;
+    CurrentY = CargoAt(0,0,Count).Y;
     Pointer->SetActorHiddenInGame(true);
 }
 
@@ -367,20 +548,27 @@ void FPort::BeginTransfer(const Harbor::Shift& Game, Harbor::Move M)
 
 void FPort::Update(double Dt, double Angle, int Mark, double Aspect)
 {
-    Seconds += Dt;
-    const double Range = FMath::Max(1.0,Aspect / 1.64);
-    const double Radius = 2195.0 * Range;
+    if (!Reduced) Seconds += Dt;
+    // Keep the entire gantry in view. Tall boards need more headroom and
+    // the five-bay layout needs more horizontal room, especially on 4:3.
     const double Bearing = FMath::DegreesToRadians(Angle);
-    const FVector At(-Radius*FMath::Cos(Bearing), Radius*FMath::Sin(Bearing), 262+Radius*0.63);
-    View->SetActorLocationAndRotation(At,(FVector(0,0,262)-At).Rotation());
-    Tugboat->SetActorLocationAndRotation({911.0,780.0*FMath::Sin(Seconds*0.074+0.9),-152.0+FMath::Sin(Seconds*1.76)*4},
-        FRotator(1.5*FMath::Sin(Seconds*1.37), -12.0,1.6*FMath::Cos(Seconds*1.8)));
-    Shimmer->SetActorLocation({FMath::Cos(Seconds*0.24)*17, FMath::Sin(Seconds*0.17)*49, 0});
+    const double Elevation = FMath::DegreesToRadians(27.5);
+    const double Vertical = (Head+342.0)/.69;
+    const double Horizontal = (EndY+139.0)*2.0/.83;
+    const double SpanAtFocus = FMath::Max(Horizontal, Vertical * Aspect) *
+        (1.0 + FMath::Max(0.0, FMath::Abs(Angle)-12.0) * .009);
+    const double Distance = SpanAtFocus / (2 * FMath::Tan(FMath::DegreesToRadians(17.0)));
+    const double Radius = Distance * FMath::Cos(Elevation);
+    const FVector Focus(0,0,Head*.5-108);
+    const FVector At = Focus + FVector(-Radius*FMath::Cos(Bearing), Radius*FMath::Sin(Bearing),
+        Distance*FMath::Sin(Elevation));
+    View->SetActorLocationAndRotation(At,(Focus-At).Rotation());
+    if (!Reduced && Dt > 0) Traffic();
     const double Limit = Travel+Height*.5;
     double HookZ = Limit;
     if (Busy() && Moving)
     {
-        Progress = FMath::Min(1.0, Progress+Dt/1.26);
+        Progress = Reduced && Dt > 0 ? 1.0 : FMath::Min(1.0, Progress+Dt/1.14);
         const double T = Progress;
         // Approach empty, latch, lift clear, traverse, lower, release, retract.
         const double Go = Ease((T-.42)/.26);

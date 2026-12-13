@@ -1,17 +1,38 @@
-Harbor Shift   /   Ivan Beneda   /   Windows x64
+Harbor Shift   /   1.1.0   /   Windows x64
 
-Rozbaľ celý priečinok a spusti HarborShift.exe. Prvýkrát môže načítanie trvať dlhšie.
-Vyber dva stohy myšou alebo číslami 1 až 5. Kontajner patrí k rovnakému počtu
-pruhov na móle. Posledné miesto slúži ako dočasná rezerva.
-H navrhne ťah, Enter ho vykoná, Z vráti ťah, R obnoví úroveň.
-Q a E otáčajú kameru, C obnoví pohľad. Šípky vyberú úroveň.
-L prepne jazyk. Esc otvorí menu s ukončením hry a zmenou rozloženia.
+SLOVENSKY
+
+Rozbaľ celý priečinok a spusti HarborShift.exe. Prvé načítanie môže trvať dlhšie.
+Vyber mólo myšou alebo číslom 1 až 5. Potom vyber cieľ pre horný kontajner.
+Počet pruhov na kontajneri sa musí zhodovať s označením móla. Rezerva vpravo
+slúži na odkladanie a na konci musí zostať prázdna.
+
+Tab otvorí denník zmien. Vyber zmenu šípkami a potvrď ju klávesom Enter.
+V otvorí interaktívny plán. H ukáže tip, Enter vykoná navrhnutý ťah.
+Z vráti ťah, R obnoví zmenu. D spustí ukážku alebo ťa vráti k vlastnej hre.
+Q a E otáčajú kameru, C obnoví pohľad. Šípkami prepínaš medzi zmenami.
+M obmedzí pohyb, S prepína zvuk a L jazyk. Esc otvorí menu alebo zatvorí plán.
+V menu môžeš aj zamiešať náklad, obnoviť pôvodné rozloženie alebo ukončiť hru.
+
+Hra si do ukončenia pamätá rozpracované zmeny. Rekordy z pôvodných rozložení
+zostávajú v počítači aj po vypnutí hry. Ukážky sa do rekordov nezapočítavajú.
+
+ENGLISH
 
 Extract the entire folder and start HarborShift.exe. Allow time for first launch.
-Click two bays or press 1 to 5 to transfer the top container. Match the stripes.
-The last bay is temporary storage. H suggests a move, Enter confirms it,
-Z undoes a move and R restarts the shift. Q and E orbit the camera, C recentres.
-Use left and right arrows for levels, L for language, and Esc for the menu.
+Click a bay or press 1 to 5, then choose a destination for its top container.
+Match the stripes on each container to those on the quay. Use the spare bay on
+the right for temporary storage and leave it empty when you finish.
+
+Tab opens the shift log. Use the arrows to select a shift and Enter to open it.
+V opens the interactive plan. H suggests a lift and Enter confirms it.
+Z undoes a lift, R restarts the shift. D starts a demo or returns to your game.
+Q and E orbit the camera, C recentres. Left and right change shifts.
+M reduces motion, S toggles sound and L changes language. Esc opens the menu
+or closes the plan. Use the menu to shuffle, restore the original layout or quit.
+
+Unfinished shifts stay open until you quit. Best scores on the original layouts
+stay on your computer between sessions. Demos never count towards a record.
 
 Source and build notes
 https://github.com/Ivan-Beneda/harbor-shift

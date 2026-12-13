@@ -1,39 +1,37 @@
 #include "HarborHUD.h"
 #include "Engine/Canvas.h"
-#include "Engine/Engine.h"
+#include "Components/AudioComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 #include "Internationalization/Culture.h"
+#include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Sound/SoundWaveProcedural.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "UObject/ConstructorHelpers.h"
-#if !UE_BUILD_SHIPPING
-#include "UnrealClient.h"
-#include "InputKeyEventArgs.h"
-#endif
 
 namespace
 {
-constexpr uint32 Night = 0x0C2732;
-constexpr uint32 Raised = 0x234D58;
-constexpr uint32 White = 0xFFF9E6;
-constexpr uint32 Sand = 0xFFCA45;
-constexpr uint32 Mist = 0xB4D9D7;
-constexpr int Shifts = static_cast<int>(Harbor::Schedule.size());
+FString RecordName(int Index)
+{
+    return FString::Printf(TEXT("Shift%02d"), Index + 1);
+}
 }
 
 AHarborHUD::AHarborHUD()
 {
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
     static ConstructorHelpers::FObjectFinder<UStaticMesh> Drum(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Cone(TEXT("/Engine/BasicShapes/Cone.Cone"));
     static ConstructorHelpers::FObjectFinder<UMaterialInterface> Surface(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
     BoxAsset = Cube.Object;
     CylinderAsset = Drum.Object;
+    ConeAsset = Cone.Object;
     MaterialAsset = Surface.Object;
 }
 
@@ -51,13 +49,32 @@ void AHarborHUD::BeginPlay()
     Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
     PlayerOwner->SetInputMode(Mode);
     Slovak = FInternationalization::Get().GetCurrentCulture()->GetTwoLetterISOLanguageName() == TEXT("sk");
+    const auto* Args = FCommandLine::Get();
+    if (FParse::Param(Args, TEXT("HarborSK"))) Slovak = true;
+    if (FParse::Param(Args, TEXT("HarborEN"))) Slovak = false;
+    Validation = FParse::Param(Args, TEXT("HarborChecks"));
+#if !UE_BUILD_SHIPPING
+    Validation |= FParse::Param(Args, TEXT("HarborShowcase")) ||
+        FParse::Param(Args, TEXT("HarborBoard")) || FParse::Param(Args, TEXT("HarborReel")) ||
+        FParse::Param(Args, TEXT("HarborQA")) || FParse::Param(Args, TEXT("HarborKeys"));
+#endif
+    // QA never reads the player's progress or writes a local record.
+    if (!Validation)
+    {
+        for (int I=0; I<Harbor::Logbook::Count; ++I)
+            GConfig->GetInt(TEXT("HarborShift.Records"), *RecordName(I), Book.Best[I], GGameUserSettingsIni);
+    }
     Port.Cube = BoxAsset;
     Port.Drum = CylinderAsset;
+    Port.Cone = ConeAsset;
     Port.Surface = MaterialAsset;
+    Port.Reduced = FParse::Param(Args, TEXT("HarborStill"));
     Port.Init(PlayerOwner);
     int First = 1;
-    FParse::Value(FCommandLine::Get(),TEXT("Shift="),First);
-    Load(FMath::Clamp(First-1, 0, Shifts-1));
+    FParse::Value(Args, TEXT("Shift="), First);
+    FParse::Value(Args, TEXT("Orbit="), Angle);
+    Angle = FMath::Clamp(Angle, -32.0, 32.0);
+    Load(FMath::Clamp(First-1, 0, Harbor::Logbook::Count-1));
     Port.Update(0, Angle, -1, 1.6);
 }
 
@@ -67,354 +84,282 @@ void AHarborHUD::EndPlay(const EEndPlayReason::Type Reason)
     Super::EndPlay(Reason);
 }
 
-FString AHarborHUD::RecordName() const
+bool AHarborHUD::Playing() const { return Sheet == EHarborSheet::Play; }
+bool AHarborHUD::Finished() const { return Game.Done() && !Port.Busy(); }
+bool AHarborHUD::Free() const { return Playing() && !Port.Busy() && !Book.Demonstrating && !Game.Done(); }
+
+void AHarborHUD::Load(int Number, unsigned Variation)
 {
-    return FString::Printf(TEXT("Shift%02d"), Game.Level + 1);
+    Book.Start(Game, Number, Variation);
+    ResetView();
 }
 
-void AHarborHUD::Load(int Number, int NewVariation)
+void AHarborHUD::Visit(int Number)
 {
-    if (Number < 0 || Number >= Shifts) return;
-    Game.Load(Number, static_cast<unsigned>(NewVariation));
-    Variation = NewVariation;
-    Source = -1;
-    Advice = {};
-    Best = 0;
-    if (!Variation) GConfig->GetInt(TEXT("HarborShift.Records"), *RecordName(), Best, GGameUserSettingsIni);
-    DidSave = false;
-    Flash = 0;
-    Auto = false;
-    Paused = false;
+    if (Game.Done()) SaveResult();
+    if (Book.Visit(Game, Number)) ResetView();
+    else Open(EHarborSheet::Play);
+}
+
+void AHarborHUD::ResetView()
+{
+    Cancel();
+    DidSave = NewBest = false;
+    Sheet = EHarborSheet::Play;
     Port.Rebuild(Game);
-    UE_LOG(LogTemp, Display, TEXT("Harbor ready. Shift %d, par %d, %d bays"), Game.Level+1, Game.Par, Game.Board().Bays());
+    UE_LOG(LogTemp, Display, TEXT("Harbor ready. Shift %d, par %d, %d bays"),
+        Game.Level+1, Game.Par, Game.Board().Bays());
+}
+
+void AHarborHUD::Demo()
+{
+    Book.ToggleDemo(Game);
+    Autowait = .7;
+    ResetView();
+}
+
+void AHarborHUD::Advance()
+{
+    if (Book.Demonstrating) Demo();
+    else Visit((Game.Level+1)%Harbor::Logbook::Count);
 }
 
 void AHarborHUD::SaveResult()
 {
     if (DidSave) return;
     DidSave = true;
-    if (!Auto && !Variation && (!Best || Best>Game.Turns()))
+    NewBest = Book.Record(Game);
+    if (!Validation && NewBest)
     {
-        Best = Game.Turns();
-        GConfig->SetInt(TEXT("HarborShift.Records"), *RecordName(), Best, GGameUserSettingsIni);
+        GConfig->SetInt(TEXT("HarborShift.Records"), *RecordName(Game.Level), Book.Best[Game.Level], GGameUserSettingsIni);
         GConfig->Flush(false, GGameUserSettingsIni);
     }
+    Cue(EHarborCue::Clear);
     UE_LOG(LogTemp, Display, TEXT("Shift complete. Moves %d, optimum %d"), Game.Turns(), Game.Par);
+}
+
+void AHarborHUD::Cue(EHarborCue Kind)
+{
+    if (!Sound || (!Validation && !GetWorld()->AllowAudioPlayback())) return;
+    constexpr int Rate = 24000;
+    const bool Chord = Kind==EHarborCue::Clear;
+    const bool Clank = Kind==EHarborCue::Place || Kind==EHarborCue::Catch;
+    const double Seconds = Chord ? .76 : Clank ? .18 : .23;
+    const double Pitch = Kind==EHarborCue::Reject ? 164.81 : Kind==EHarborCue::Place ? 130.81 :
+        Kind==EHarborCue::Catch ? 261.63 : Kind==EHarborCue::Tip ? 783.99 : 523.25;
+    TArray<int16> Samples;
+    Samples.SetNumUninitialized(FMath::RoundToInt(Seconds*Rate));
+    for (int I=0; I<Samples.Num(); ++I)
+    {
+        const double Time = double(I)/Rate;
+        // A struck bell with a short, inharmonic metallic attack.
+        const auto Tone = [Clank](double T, double Hz)
+        {
+            if (T<0) return 0.;
+            const double Phi = 2*UE_DOUBLE_PI*Hz*T;
+            const double Ring = FMath::Sin(Phi) + .27*FMath::Sin(Phi*2.013) +
+                (Clank ? .67 : .12)*FMath::Sin(Phi*5.31)*FMath::Exp(-65*T);
+            return Ring*FMath::Min(1.,T*420.)*FMath::Exp(-(Clank?34.:18.)*T);
+        };
+        double Sample = Tone(Time,Pitch);
+        if (Chord) Sample += Tone(Time-.108,659.26)+Tone(Time-.22,783.99)+Tone(Time-.36,1046.5);
+        Samples[I] = int16(Sample * 5800. * FMath::Min(1.,(Seconds-Time)*120.));
+    }
+    auto* Bell = NewObject<USoundWaveProcedural>();
+    Bell->SetSampleRate(Rate);
+    Bell->NumChannels = 1;
+    Bell->Duration = float(Seconds);
+    Bell->QueueAudio(reinterpret_cast<const uint8*>(Samples.GetData()), Samples.Num()*2);
+    if (Validation)
+    {
+        // Exercise the synthesiser and queue without sending test audio to a device.
+        if (Bell->GetAvailableAudioByteCount()!=Samples.Num()*2)
+            FPlatformMisc::RequestExitWithStatus(false,46);
+        return;
+    }
+    if (auto* Player = UGameplayStatics::SpawnSound2D(this,Bell,.52f))
+        Player->StopDelayed(float(Seconds)+.06f);
 }
 
 void AHarborHUD::Notice(FString Line)
 {
     Flash = 2.3;
     Message = MoveTemp(Line);
+    Cue(EHarborCue::Reject);
+}
+
+void AHarborHUD::Cancel()
+{
+    Source = -1;
+    Advice = {};
+    Flash = 0;
 }
 
 void AHarborHUD::Select(int Bay)
 {
-    if (!Game.Board().IsBay(Bay) || Port.Busy() || Game.Done() || Paused || Auto) return;
-    if (Source == Bay) { Source = -1; Advice = {}; Flash=0; return; }
+    if (!Game.Board().IsBay(Bay) || !Free()) return;
+    if (Source == Bay) { Cancel(); return; }
     if (Source == -1)
     {
         if (!Game.Board().Height(Game.State,Bay))
-            Notice(T(TEXT("Tento stoh je prázdny."),TEXT("Pick a stack with cargo.")));
-        else { Source = Bay; Advice = {}; Flash = 0; }
+            Notice(T(TEXT("Toto mólo je prázdne. Vyber iné."), TEXT("This bay is empty. Choose another.")));
+        else
+        {
+            Source = Bay;
+            Flash = 0;
+            Cue(EHarborCue::Select);
+        }
     }
     else Transfer({Source,Bay});
 }
 
 void AHarborHUD::Transfer(Harbor::Move M)
 {
-    if (Port.Busy() || Paused || Game.Done()) return;
-    if (!Game.Lift(M)) { Notice(T(TEXT("Tu už nie je miesto."), TEXT("That stack is full."))); return; }
+    if (Port.Busy() || !Playing() || Game.Done()) return;
+    if (!Game.Lift(M))
+    {
+        Notice(T(TEXT("Na tomto móle už nie je miesto."), TEXT("That bay is full. Try another.")));
+        return;
+    }
     Port.BeginTransfer(Game,M);
-    Source = -1;
-    Advice = {};
-    Flash = 0;
-    Autowait = .52;
+    Cancel();
+    Autowait = Port.Reduced ? 1.24 : .54;
 }
 
 void AHarborHUD::Back()
 {
-    if (Port.Busy() || Paused || Auto) return;
+    if (Port.Busy() || !Playing() || Book.Demonstrating) return;
     const auto Return = Game.Undo();
     if (Return.Valid()) Port.BeginTransfer(Game,Return);
-    Source = -1;
+    Cancel();
     DidSave = false;
-    Advice = {};
-    Flash = 0;
 }
 
 void AHarborHUD::Hint()
 {
-    if (Port.Busy() || Game.Done() || Paused || Auto) return;
-    Advice = Game.Hint().Next;
+    if (!Free()) return;
+    const auto Step = Game.Hint();
+    Advice = Step.Next;
     Source = Advice.From;
+    Remaining = Step.Distance;
     Flash = 0;
+    Cue(EHarborCue::Tip);
+}
+
+void AHarborHUD::Open(EHarborSheet Page)
+{
+    FromBreak = Sheet == EHarborSheet::Break;
+    Sheet = Page;
+    Cursor = Page == EHarborSheet::Logbook ? Game.Level : 0;
+    Flash = 0;
+    Clicking = false;
+}
+
+void AHarborHUD::MenuAction(int Row)
+{
+    switch (Row)
+    {
+        case 0: Open(EHarborSheet::Play); break;
+        case 1: Open(EHarborSheet::Logbook); break;
+        case 2: Load(Game.Level,Book.Variation+1); break;
+        case 3: Load(Game.Level); break;
+        case 4: Port.Reduced = !Port.Reduced; break;
+        case 5: Sound = !Sound; Cue(EHarborCue::Select); break;
+        case 6: Slovak = !Slovak; Flash = 0; break;
+        case 7: UKismetSystemLibrary::QuitGame(GetWorld(),PlayerOwner,EQuitPreference::Quit,false); break;
+    }
 }
 
 void AHarborHUD::Input(double Dt)
 {
-    const auto Pressed = [this](const FKey& Key){ return PlayerOwner->WasInputKeyJustPressed(Key); };
-    if (Pressed(EKeys::Escape) || Pressed(EKeys::P)) { Paused = !Paused; return; }
-    if (Paused) return;
-    if (Pressed(EKeys::R)) { Load(Game.Level,Variation); return; }
-    if (Pressed(EKeys::Left)) { Load(Game.Level-1); return; }
-    if (Pressed(EKeys::Right)) { Load(Game.Level+1); return; }
-    if (Pressed(EKeys::L)) Slovak = !Slovak;
-    if (Pressed(EKeys::C)) Angle = -13;
+    const auto Key = [this](const FKey& K){ return PlayerOwner->WasInputKeyJustPressed(K); };
+    const bool Confirm = Key(EKeys::Enter) || Key(EKeys::SpaceBar);
+    const bool Return = Key(EKeys::Escape) || Key(EKeys::P);
+    if (Key(EKeys::L)) MenuAction(6);
+    if (Key(EKeys::S)) MenuAction(5);
+    if (Key(EKeys::M)) MenuAction(4);
+    if (Sheet==EHarborSheet::Logbook)
+    {
+        if (Return || Key(EKeys::Tab))
+        {
+            Open(FromBreak ? EHarborSheet::Break : EHarborSheet::Play);
+            return;
+        }
+        if (Key(EKeys::Up)) Cursor -= 3;
+        if (Key(EKeys::Down)) Cursor += 3;
+        if (Key(EKeys::Left)) --Cursor;
+        if (Key(EKeys::Right)) ++Cursor;
+        if (Key(EKeys::Home)) Cursor = 0;
+        if (Key(EKeys::End)) Cursor = Harbor::Logbook::Count-1;
+        Cursor = FMath::Clamp(Cursor,0,Harbor::Logbook::Count-1);
+        if (Confirm) Visit(Cursor);
+        return;
+    }
+    if (Key(EKeys::Tab)) { Open(EHarborSheet::Logbook); return; }
+    if (Sheet==EHarborSheet::Break)
+    {
+        if (Return) { Open(EHarborSheet::Play); return; }
+        if (Key(EKeys::Up)) Cursor = (Cursor+MenuCount-1)%MenuCount;
+        if (Key(EKeys::Down)) Cursor = (Cursor+1)%MenuCount;
+        if (Confirm) MenuAction(Cursor);
+        return;
+    }
+    if (Return)
+    {
+        if (Diagram && !Finished() && Key(EKeys::Escape)) Diagram = false;
+        else Open(EHarborSheet::Break);
+        return;
+    }
+    if (Key(EKeys::Left)) { Visit(Game.Level-1); return; }
+    if (Key(EKeys::Right)) { Visit(Game.Level+1); return; }
+    if (Key(EKeys::R) && !Book.Demonstrating) { Load(Game.Level,Book.Variation); return; }
+    if (Finished() && Confirm) { Advance(); return; }
+    if (Key(EKeys::D) && (Book.Demonstrating || Free())) { Demo(); return; }
+    if (Key(EKeys::V) && !Finished()) Diagram = !Diagram;
+    if (Key(EKeys::C)) Angle = FPort::HomeAngle;
     if (PlayerOwner->IsInputKeyDown(EKeys::Q)) Angle -= 32*Dt;
     if (PlayerOwner->IsInputKeyDown(EKeys::E)) Angle += 32*Dt;
     Angle = FMath::Clamp(Angle,-32.0,32.0);
     if (Port.Busy()) return;
-    if (Auto && !Game.Done())
+    if (Book.Demonstrating && !Game.Done())
     {
         Autowait -= Dt;
         if (Autowait<=0) Transfer(Game.Hint().Next);
         return;
     }
-    if (Pressed(EKeys::Z)) Back();
-    if (Pressed(EKeys::H)) Hint();
-    if (Pressed(EKeys::Enter) || Pressed(EKeys::SpaceBar))
-    {
-        if (Game.Done()) { Load((Game.Level+1)%Shifts); return; }
-        if (Advice.Valid()) Transfer(Advice);
-    }
-    if (Pressed(EKeys::RightMouseButton)) { Source = -1; Advice = {}; }
-    const FKey Numbers[] = {EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five};
+    if (Key(EKeys::Z)) { Back(); return; }
+    if (Key(EKeys::H)) Hint();
+    if (Confirm && Advice.Valid()) { Transfer(Advice); return; }
+    if (Key(EKeys::RightMouseButton)) Cancel();
+    const FKey Numbers[]{EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five};
+    const FKey Pad[]{EKeys::NumPadOne,EKeys::NumPadTwo,EKeys::NumPadThree,EKeys::NumPadFour,EKeys::NumPadFive};
     for (int I=0; I<Game.Board().Bays(); ++I)
-        if (Pressed(Numbers[I])) Select(I);
-}
-
-bool AHarborHUD::Hit(float X,float Y,float W,float H) const
-{
-    return Mouse.X >= X && Mouse.X < X+W && Mouse.Y >= Y && Mouse.Y < Y+H;
-}
-
-void AHarborHUD::Solid(float X, float Y, float W, float H, uint32 RGB, float Alpha)
-{
-    FLinearColor Color = FPort::Ink(RGB);
-    Color.A = Alpha;
-    DrawRect(Color, OriginX + X*Scale, OriginY + Y*Scale, W*Scale, H*Scale);
-}
-
-void AHarborHUD::Label(FString Value, float X, float Y, float Size, uint32 RGB, bool Center)
-{
-    auto* Font = GEngine->GetLargeFont();
-    float Width = 0, Height = 0;
-    GetTextSize(TEXT("Hg"),Width,Height,Font,1);
-    const float TextScale = Size*Scale/FMath::Max(1.f,Height);
-    GetTextSize(Value,Width,Height,Font,TextScale);
-    DrawText(Value,FPort::Ink(RGB), OriginX+Scale*X-(Center?Width*.5f:0), OriginY+Scale*Y-Height*.5f,Font,TextScale);
-}
-
-bool AHarborHUD::Button(FString Title, float X, float Y, float W, bool Active, bool Enabled)
-{
-    const bool Hot = Enabled && Hit(X,Y,W,48);
-    Solid(X,Y,W,48,Active ? Sand : Hot ? 0x3D6F73 : Raised,Enabled?1.f:.55f);
-    Label(Title,X+W*.5f,Y+24,21,Active?Night:Enabled?White:Mist,true);
-    if (Hot && Clicking) { Clicking = false; return true; }
-    return false;
-}
-
-void AHarborHUD::MarkBays()
-{
-    const int Count = Game.Board().Bays();
-    for (int I=0; I<Count; ++I)
-    {
-        const double Along = FPort::CargoAt(I,0,Count).Y;
-        FVector2D Front, Top;
-        const double Height = Game.Board().Height(Game.State,I)*FPort::Height;
-        if (!PlayerOwner->ProjectWorldLocationToScreen({-294,Along,26},Front) ||
-            !PlayerOwner->ProjectWorldLocationToScreen({0,Along,Height+38},Top)) continue;
-        const float X = (Front.X-OriginX)/Scale;
-        // Bay numbers must stay above the controls, even on a steep orbit.
-        const float Y = FMath::Min(731.f,static_cast<float>((Front.Y-OriginY)/Scale));
-        const float TX = (Top.X-OriginX)/Scale;
-        const float TY = (Top.Y-OriginY)/Scale;
-        const bool Target = Advice.To == I;
-        const bool Hot = !Paused && !Game.Done() && !Port.Busy() && !Auto && (
-            Hit(X-73,Y-23,146,49) ||
-            (Mouse.Y>=TY && Mouse.Y<=Y && FMath::Abs(Mouse.X-FMath::Lerp(TX,X,
-                FMath::Clamp((Mouse.Y-TY)/FMath::Max(1.f,Y-TY),0.0,1.0)))<77));
-        Solid(X-69,Y-21,138,44,Target || Source==I ? Sand : Hot ? Raised : Night);
-        Solid(X-64,Y-16,34,34,FPort::Paint[I==Count-1?0:I+1]);
-        Label(FString::FromInt(I+1),X-47,Y,22,Night,true);
-        const uint32 FontColor = Target || Source==I ? Night : White;
-        if (I==Count-1)
-            Label(T(TEXT("REZERVA"),TEXT("BUFFER")),X+17,Y,17,FontColor,true);
-        else
-            for (int J=0; J<=I; ++J)
-                Solid(X+14+(J-I*0.5f)*13,Y-10,7,21,FontColor);
-        if (Hot && Clicking) { Clicking=false; Select(I); }
-    }
-}
-
-void AHarborHUD::Interface()
-{
-    Solid(24,22,386,76,Night);
-    for (int I=0; I<3; ++I)
-        Solid(45+I*15,42,10,37,Sand);
-    Label(TEXT("HARBOR SHIFT"),106,55,33,White);
-    Label(T(TEXT("NÁKLADNÝ PRÍSTAV"),TEXT("PORT OPERATIONS")),108,81,15,Mist);
-    Solid(463,22,522,76,Night);
-    Label(T(TEXT("ZMENA"),TEXT("SHIFT")),547,44,18,Mist,true);
-    Label(FString::Printf(TEXT("%02d / %02d"),Game.Level+1,Shifts),547,76,29,White,true);
-    Label(T(TEXT("ŤAHY"),TEXT("LIFTS")),698,44,18,Mist,true);
-    Label(FString::FromInt(Game.Turns()),698,76,29,White,true);
-    Label(T(TEXT("CIEĽ"),TEXT("PAR")),812,44,18,Mist,true);
-    Label(FString::FromInt(Game.Par),812,76,29,Sand,true);
-    Label(T(TEXT("REKORD"),TEXT("BEST")),924,44,18,Mist,true);
-    Label(Best ? FString::FromInt(Best) : TEXT("–"),924,76,29,White,true);
-    if (Button(TEXT("<"),1020,35,59,false,!Paused && Game.Level>0)) Load(Game.Level-1);
-    if (Button(TEXT(">"),1088,35,59,false,!Paused && Game.Level<Shifts-1)) Load(Game.Level+1);
-    if (Button(Slovak?TEXT("EN"):TEXT("SK"),1156,35,69)) Slovak=!Slovak;
-    if (Button(T(TEXT("Menu"),TEXT("Menu")),1234,35,180,Paused)) Paused=!Paused;
-
-    if (!Paused) MarkBays();
-    const bool Free = !Port.Busy() && !Paused;
-    Solid(24,772,1391,103,Night);
-    FString Line;
-    if (Flash>0) Line=Message;
-    else if (Auto) Line=T(TEXT("Ukážka najkratšieho riešenia"), TEXT("Demonstrating a shortest solution"));
-    else if (Port.Busy()) Line=T(TEXT("Presúvam náklad…"),TEXT("Moving freight…"));
-    else if (Advice.Valid())
-        Line = Slovak ? FString::Printf(TEXT("Presuň %d na %d. Enter potvrdí ťah."), Advice.From+1, Advice.To+1)
-            : FString::Printf(TEXT("Move %d to %d. Press Enter to confirm."), Advice.From+1, Advice.To+1);
-    else if (Source>=0)
-        Line = T(TEXT("Vyber cieľ. Druhým kliknutím zrušíš výber."), TEXT("Choose a destination. Click the same stack to cancel."));
-    else
-        Line = T(TEXT("Zoraď kontajnery podľa pruhov. Vyber dva stohy."),TEXT("Match the stripes on the quay. Pick two stacks."));
-    Label(Line,46,810,24,White);
-    Label(T(TEXT("Myš alebo čísla 1 – 5     Q / E  pohľad     C  stred"), TEXT("Click or use 1 – 5     Q / E  orbit     C  centre")),47,847,19,Mist);
-    if (Button(T(TEXT("Späť  Z"),TEXT("Undo  Z")),734,798,138,false,Free && Game.Turns()>0 && !Auto)) Back();
-    if (Button(T(TEXT("Tip  H"),TEXT("Hint  H")),884,798,135,Advice.Valid(),Free && !Game.Done() && !Auto)) Hint();
-    if (Button(T(TEXT("Odznova  R"),TEXT("Restart  R")),1030,798,168,false,!Paused)) Load(Game.Level,Variation);
-    if (Button(Auto?T(TEXT("Zastaviť"),TEXT("Stop demo")):T(TEXT("Ukážka"),TEXT("Demo")),1210,798,181,Auto,!Paused))
-    {
-        const bool Play = !Auto;
-        Load(Game.Level,Variation);
-        Auto = Play;
-        Autowait = .7;
-    }
-    if (!Paused && Game.Done() && !Port.Busy())
-    {
-        SaveResult();
-        Solid(430,315,580,256,Night);
-        Solid(430,315,580,7,Sand);
-        Label(Auto?T(TEXT("Koniec ukážky"),TEXT("Demo complete")):T(TEXT("Loď môže odplávať"),TEXT("Cleared for departure")),720,379,40,White,true);
-        Label(Slovak ? FString::Printf(TEXT("Ťahy  %d     /     Cieľ  %d"),Game.Turns(),Game.Par)
-            : FString::Printf(TEXT("Lifts  %d     /     Par  %d"),Game.Turns(),Game.Par),720,438,24,Mist,true);
-        if (Button(T(TEXT("Znova"),TEXT("Replay")),478,485,210)) Load(Game.Level,Variation);
-        if (Button(Game.Level==Shifts-1?T(TEXT("Na začiatok"),TEXT("First shift")):T(TEXT("Ďalšia zmena"),TEXT("Next shift")),700,485,255,true)) Load((Game.Level+1)%Shifts);
-    }
-    if (Paused)
-    {
-        Solid(408,206,624,484,Night);
-        Solid(408,206,624,6,Sand);
-        Label(T(TEXT("Prestávka"),TEXT("On break")),720,267,39,White,true);
-        Label(T(TEXT("Úplne vpravo je dočasné miesto."),TEXT("The rightmost bay is temporary storage.")),720,324,22,Mist,true);
-        Label(T(TEXT("Presunúť môžeš iba horný kontajner."),TEXT("Only the top container can be moved.")),720,358,22,Mist,true);
-        Label(T(TEXT("Na každom stanovišti nechaj rovnaké pruhy."),TEXT("Match each container to its marked bay.")),720,392,22,Mist,true);
-        if (Button(T(TEXT("Pokračovať"),TEXT("Resume")),480,433,480,true)) Paused=false;
-        if (Button(T(TEXT("Nové rozloženie"),TEXT("Shuffle this shift")),480,495,480)) Load(Game.Level,Variation+1);
-        if (Button(T(TEXT("Pôvodné rozloženie"),TEXT("Original layout")),480,557,480)) Load(Game.Level);
-        if (Button(T(TEXT("Ukončiť hru"),TEXT("Quit game")),480,619,480))
-            UKismetSystemLibrary::QuitGame(GetWorld(),PlayerOwner,EQuitPreference::Quit,false);
-    }
+        if (Key(Numbers[I]) || Key(Pad[I])) Select(I);
 }
 
 void AHarborHUD::DrawHUD()
 {
     Super::DrawHUD();
     if (!PlayerOwner || !Canvas || !Port.World || Canvas->ClipX<=0 || Canvas->ClipY<=0) return;
-    Scale = FMath::Min(Canvas->ClipX/1440.f,Canvas->ClipY/900.f);
-    OriginX = (Canvas->ClipX-1440.f*Scale)*.5f;
-    OriginY = (Canvas->ClipY-900.f*Scale)*.5f;
+    Scale = FMath::Min(Canvas->ClipX/1470.f,Canvas->ClipY/900.f);
+    Wide = Canvas->ClipX/Scale;
+    High = Canvas->ClipY/Scale;
+    Margin = FMath::Max(34.f,(Wide-1512.f)*.5f);
     double Dt = FMath::Min(.08,static_cast<double>(GetWorld()->GetDeltaSeconds()));
-    const bool TestAll = FParse::Param(FCommandLine::Get(),TEXT("HarborChecks"));
-    if (TestAll) Dt = 0.18;
-#if !UE_BUILD_SHIPPING
-    const bool Film = FParse::Param(FCommandLine::Get(),TEXT("HarborReel"));
-    if (Film) Dt = 1.0/30.0;
-#endif
-    Flash = FMath::Max(Flash-Dt,0.);
+    if (Validation) Dt = FParse::Param(FCommandLine::Get(),TEXT("HarborChecks")) ? .18 : 1./30.;
+    if (Playing()) Flash = FMath::Max(Flash-Dt,0.);
     float X=-1,Y=-1;
-    PlayerOwner->GetMousePosition(X,Y);
-    Mouse={(X-OriginX)/Scale,(Y-OriginY)/Scale};
-    Clicking=PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton);
-    if (TestAll) Clicking = false;
+    if (!Validation) PlayerOwner->GetMousePosition(X,Y);
+    Mouse={X/Scale,Y/Scale};
+    Hover = false;
+    Clicking = !Validation && PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton);
     Input(Dt);
-    Port.Update(Paused?0:Dt, Angle, Source, Canvas->ClipX/Canvas->ClipY);
+    const double Before = Port.Progress;
+    Port.Update(Playing()?Dt:0, Angle, Source, Canvas->ClipX/Canvas->ClipY);
+    if (Before<.245 && Port.Progress>=.245 && !Port.Reduced) Cue(EHarborCue::Catch);
+    if (Before<.85 && Port.Progress>=.85 && !Game.Done()) Cue(EHarborCue::Place);
+    if (Playing() && Finished()) SaveResult();
     Interface();
-    ++Frames;
-    if (TestAll)
-    {
-        if (Frames==1) { Load(0); Auto = true; Autowait = 0; }
-        if (!Port.Busy())
-        {
-            int Expected = 1; // The first actor is the dock.
-            for (int I=0; I<Game.Board().Bays(); ++I)
-            for (int H=0; H<Game.Board().Height(Game.State,I); ++H)
-            {
-                const FVector At = FPort::CargoAt(I,H,Game.Board().Bays());
-                int Matches=0;
-                for (auto* Bin : Port.Crates)
-                    if (Bin->GetActorLocation().Equals(At,0.5)) ++Matches;
-                if (Matches != 1) { FPlatformMisc::RequestExitWithStatus(false, 10); return; }
-                ++Expected;
-            }
-            if (Expected!=Port.Crates.Num()) { FPlatformMisc::RequestExitWithStatus(false, 11); return; }
-            if (Game.Done())
-            {
-                if (Game.Turns()!=Game.Par) { FPlatformMisc::RequestExitWithStatus(false, 12); return; }
-                if (Game.Level==Shifts-1)
-                {
-                    UE_LOG(LogTemp,Display,TEXT("All 12 harbor shifts checked in game"));
-                    FPlatformMisc::RequestExit(false);
-                }
-                else { Load(Game.Level+1); Auto = true; Autowait = 0; }
-            }
-        }
-        if (Frames>2600) FPlatformMisc::RequestExitWithStatus(false, 13);
-    }
-#if !UE_BUILD_SHIPPING
-    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborKeys")))
-    {
-        const auto Stroke = [this](const FKey& Key, bool Down)
-        {
-            PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(Key,Down?IE_Pressed:IE_Released,Down?1.f:0.f));
-        };
-        if (Frames==12) Load(2);
-        if (Frames==20 || Frames==23) Stroke(EKeys::H,Frames==20);
-        if (Frames==30 && !Advice.Valid()) { FPlatformMisc::RequestExitWithStatus(false, 20); return; }
-        if (Frames==32 || Frames==35) Stroke(EKeys::Enter,Frames==32);
-        if (Frames==45)
-        {
-            const bool Works = Game.Turns()==1 && Game.Hint().Distance==Game.Par-1;
-            UE_LOG(LogTemp,Display,TEXT("Keyboard hint and confirmation verified %d"),Works?1:0);
-            FPlatformMisc::RequestExitWithStatus(false,Works?0:21);
-        }
-    }
-    else if (Film)
-    {
-        if (Frames == 60) { Auto = true; Autowait = 0.28; }
-        if (Frames >= 60 && Frames < 300)
-        {
-            Angle = -13 + (Frames-60)*0.084;
-            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Shift%04d.png"),Frames-60),true,false);
-        }
-        if (Frames==304) FPlatformMisc::RequestExit(false);
-    }
-    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborQA")))
-    {
-        if (Frames == 70) FScreenshotRequest::RequestScreenshot(TEXT("Dock.png"),true,false);
-        if (Frames == 95) Hint();
-        if (Frames == 112 && Advice.Valid()) Transfer(Advice);
-        if (Frames == 172) FScreenshotRequest::RequestScreenshot(TEXT("Crane.png"),true,false);
-        if (Frames > 220 && !Port.Busy())
-        {
-            UE_LOG(LogTemp, Display, TEXT("Harbor presentation check. Turn %d, remaining %d"), Game.Turns(), Game.Hint().Distance);
-            FPlatformMisc::RequestExit(false);
-        }
-    }
-#endif
+    PlayerOwner->CurrentMouseCursor = Hover ? EMouseCursor::Hand : EMouseCursor::Default;
+    if (Validation) VerifyFrame();
 }

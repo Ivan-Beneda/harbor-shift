@@ -1,0 +1,258 @@
+#include "HarborHUD.h"
+
+#include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#if !UE_BUILD_SHIPPING
+#include "UnrealClient.h"
+#include "InputKeyEventArgs.h"
+#endif
+
+void AHarborHUD::VerifyFrame()
+{
+    const bool TestAll = FParse::Param(FCommandLine::Get(),TEXT("HarborChecks"));
+    ++Frames;
+    if (TestAll)
+    {
+        if (Port.BoatTriangles!=5548 || !Port.Sea || Port.Waves.Num()<5000)
+        {
+            FPlatformMisc::RequestExitWithStatus(false, 14);
+            return;
+        }
+        if (Frames==1) { Load(0); Book.Demonstrating = true; Autowait = 0; }
+        if (!Port.Busy())
+        {
+            int Expected = 1; // The first actor is the dock.
+            for (int I=0; I<Game.Board().Bays(); ++I)
+            for (int H=0; H<Game.Board().Height(Game.State,I); ++H)
+            {
+                const FVector At = FPort::CargoAt(I,H,Game.Board().Bays());
+                int Matches=0;
+                for (auto* Bin : Port.Crates)
+                    if (Bin->GetActorLocation().Equals(At,0.5)) ++Matches;
+                if (Matches != 1) { FPlatformMisc::RequestExitWithStatus(false, 10); return; }
+                ++Expected;
+            }
+            if (Expected!=Port.Crates.Num()) { FPlatformMisc::RequestExitWithStatus(false, 11); return; }
+            if (Game.Done())
+            {
+                if (Game.Turns()!=Game.Par) { FPlatformMisc::RequestExitWithStatus(false, 12); return; }
+                if (Game.Level==Harbor::Logbook::Count-1)
+                {
+                    UE_LOG(LogTemp,Display,TEXT("All 12 harbor shifts checked in game"));
+                    FPlatformMisc::RequestExit(false);
+                }
+                else { Load(Game.Level+1); Book.Demonstrating = true; Autowait = 0; }
+            }
+        }
+        if (Frames>2600) FPlatformMisc::RequestExitWithStatus(false, 13);
+    }
+#if !UE_BUILD_SHIPPING
+    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborKeys")))
+    {
+        const auto Stroke = [this](const FKey& Key, bool Down)
+        {
+            PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(Key,Down?IE_Pressed:IE_Released,Down?1.f:0.f));
+        };
+        if (Frames==12) Load(2);
+        if (Frames==20 || Frames==23) Stroke(EKeys::H,Frames==20);
+        if (Frames==30 && !Advice.Valid()) { FPlatformMisc::RequestExitWithStatus(false, 20); return; }
+        if (Frames==32 || Frames==35) Stroke(EKeys::Enter,Frames==32);
+        if (Frames==45)
+        {
+            const bool Works = Game.Turns()==1 && Game.Hint().Distance==Game.Par-1;
+            UE_LOG(LogTemp,Display,TEXT("Keyboard hint and confirmation verified %d"),Works?1:0);
+            FPlatformMisc::RequestExitWithStatus(false,Works?0:21);
+        }
+    }
+    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborShowcase"))) Showcase();
+    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborBoard"))) BoardCheck();
+    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborReel")))
+    {
+        if (Frames == 60) { Book.Demonstrating = true; Autowait = 0.28; }
+        if (Frames >= 60 && Frames < 300)
+        {
+            Angle = -13 + (Frames-60)*0.084;
+            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Shift%04d.png"),Frames-60),true,false);
+        }
+        if (Frames==304) FPlatformMisc::RequestExit(false);
+    }
+    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborQA")))
+    {
+        if (Frames == 70) FScreenshotRequest::RequestScreenshot(TEXT("Dock.png"),true,false);
+        if (Frames == 95) Hint();
+        if (Frames == 108) FScreenshotRequest::RequestScreenshot(TEXT("HintQA.png"),true,false);
+        if (Frames == 112 && Advice.Valid()) Transfer(Advice);
+        if (Frames == 132) FScreenshotRequest::RequestScreenshot(TEXT("LiftQA.png"),true,false);
+        if (Frames == 172) FScreenshotRequest::RequestScreenshot(TEXT("Crane.png"),true,false);
+        if (Frames > 220 && !Port.Busy())
+        {
+            UE_LOG(LogTemp, Display, TEXT("Harbor presentation check. Turn %d, remaining %d"), Game.Turns(), Game.Hint().Distance);
+            FPlatformMisc::RequestExitWithStatus(false, Game.Turns()==1 && Game.Hint().Distance==Game.Par-1 ? 0 : 22);
+        }
+    }
+#endif
+}
+
+#if !UE_BUILD_SHIPPING
+// -HarborShowcase records twenty seconds of real input at 30 Hz, with
+// a slow camera orbit. Frame numbers are independent of disk or GPU speed.
+void AHarborHUD::Showcase()
+{
+    const int Frame = Frames-60;
+    if (Frames==1) { Load(1); Port.Reduced=false; Angle=FPort::HomeAngle; }
+    if (Frame<0) return;
+    const auto Tap = [this,Frame](int At, const FKey& Key)
+    {
+        if (Frame!=At && Frame!=At+2) return;
+        const bool Down = Frame==At;
+        PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(Key,Down?IE_Pressed:IE_Released,Down?1.f:0.f));
+    };
+    if (Frame<245) Angle = -11.0+21.0*Frame/245;
+    if (Frame>=362) Angle = 10.0-20.0*(Frame-362)/238;
+    Tap(21,EKeys::H);
+    Tap(56,EKeys::Enter);
+    Tap(103,EKeys::One);
+    Tap(126,EKeys::Two);
+    Tap(174,EKeys::Three);
+    Tap(194,EKeys::One);
+    Tap(280,EKeys::Tab);
+    Tap(305,EKeys::Down);
+    Tap(318,EKeys::Down);
+    Tap(331,EKeys::Right);
+    Tap(360,EKeys::Enter);
+    Tap(380,EKeys::H);
+    Tap(411,EKeys::Enter);
+    Tap(456,EKeys::V);
+    Tap(479,EKeys::H);
+    Tap(511,EKeys::V);
+    Tap(535,EKeys::Enter);
+    if (Frame<600)
+        FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Quay%04d.png"),Frame),true,false);
+    if (Frame==605)
+    {
+        const bool Valid = Book.Best[1]==3 && Game.Level==8 && Game.Turns()==2 &&
+            Game.Hint().Distance==Game.Par-2 && !Diagram && !Port.Busy();
+        UE_LOG(LogTemp,Display,TEXT("Harbor showcase verified %d"),Valid?1:0);
+        FPlatformMisc::RequestExitWithStatus(false,Valid?0:47);
+    }
+}
+
+void AHarborHUD::BoardCheck()
+{
+    const auto Tap = [this](int At, const FKey& Key)
+    {
+        if (Frames!=At && Frames!=At+2) return;
+        const bool Down = Frames==At;
+        PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(Key,Down?IE_Pressed:IE_Released,Down?1.f:0.f));
+    };
+    const auto Shot = [this](int At, const TCHAR* File)
+    {
+        if (Frames==At) FScreenshotRequest::RequestScreenshot(File,true,false);
+    };
+    const auto Expect = [this](int At, bool Condition, int Code)
+    {
+        if (Frames!=At || Condition) return;
+        UE_LOG(LogTemp,Error,TEXT("Board check failed on frame %d, exit %d"),At,Code);
+        FPlatformMisc::RequestExitWithStatus(false,static_cast<uint8>(Code));
+    };
+    if (Frames==1)
+    {
+        Load(0);
+        Port.Reduced = false;
+    }
+    Shot(55,TEXT("First.png"));
+    Tap(70,EKeys::H);
+    Expect(82,Advice.Valid() && Source==Advice.From,30);
+    Shot(85,TEXT("Tip.png"));
+    Tap(90,EKeys::Enter);
+    Shot(110,TEXT("Carry.png"));
+    Expect(139,Finished() && Book.Best[0]==1,31);
+    Shot(148,TEXT("Clear.png"));
+
+    Tap(152,EKeys::Tab);
+    Tap(162,EKeys::End);
+    Tap(172,EKeys::Enter);
+    Expect(178,Playing() && Game.Level==11 && !Game.Turns(),32);
+    Shot(183,TEXT("West.png"));
+    Tap(185,EKeys::H);
+    Tap(193,EKeys::Enter);
+    Shot(213,TEXT("Bridge.png"));
+    Tap(235,EKeys::V);
+    Expect(246,Game.Turns()==1 && Diagram,33);
+    Shot(248,TEXT("Plan.png"));
+    Tap(254,EKeys::V);
+    Tap(260,EKeys::H);
+    Shot(272,TEXT("Advice.png"));
+    Tap(282,EKeys::M);
+    Tap(288,EKeys::Enter);
+    Expect(295,Port.Reduced && !Port.Busy() && !Diagram && Game.Turns()==2,34);
+    if (Frames==296) { CheckState=Game.State; CheckTide=Port.Seconds; }
+    Tap(303,EKeys::P);
+    Shot(310,TEXT("Menu.png"));
+    Tap(315,EKeys::Tab);
+    Expect(326,Sheet==EHarborSheet::Logbook && Book.InProgress(Game,11),35);
+    Shot(328,TEXT("Picker.png"));
+    Tap(335,EKeys::Up);
+    Tap(344,EKeys::Enter);
+    Expect(352,Game.Level==8 && Playing() && Book.InProgress(Game,11),36);
+    Shot(358,TEXT("Deep.png"));
+    Tap(360,EKeys::Tab);
+    Tap(370,EKeys::End);
+    Tap(380,EKeys::Enter);
+    Expect(390,Game.Level==11 && Playing() && Game.State==CheckState && Game.Turns()==2,37);
+    Tap(398,EKeys::D);
+    Expect(430,Book.Demonstrating && Game.Turns()==1,38);
+    Tap(438,EKeys::D);
+    Expect(443,!Book.Demonstrating && Game.State==CheckState && Game.Turns()==2 && Port.Seconds==CheckTide,39);
+    Tap(445,EKeys::M);
+    Tap(450,EKeys::L);
+    Shot(460,TEXT("Other.png"));
+    Tap(465,EKeys::Z);
+    Expect(506,Game.Turns()==1 && Game.Hint().Distance==Game.Par-1 && !Port.Busy() && Port.Seconds>CheckTide,40);
+
+    const FKey Numbers[]{EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five};
+    const FKey Pad[]{EKeys::NumPadOne,EKeys::NumPadTwo,EKeys::NumPadThree,EKeys::NumPadFour,EKeys::NumPadFive};
+    if (Frames==507) CheckMove = Game.Hint().Next;
+    if (CheckMove.Valid())
+    {
+        Tap(510,Numbers[CheckMove.From]);
+        Expect(516,Source==CheckMove.From,41);
+        Tap(520,Pad[CheckMove.To]);
+    }
+    Expect(563,Game.State==CheckState && Game.Turns()==2 && !Book.Best[11] && !Port.Busy(),42);
+
+    // Probe the same hit tests as a real mouse using logical viewport
+    // coordinates only. The unattended game never moves the desktop cursor.
+    Tap(565,EKeys::V);
+    if (Frames==570)
+    {
+        CheckMove = Game.Hint().Next;
+        Mouse = FVector2D(Wide*.5 + 196.*(CheckMove.From-(Game.Board().Bays()-1)*.5),High*.5);
+        Clicking = true;
+        Plan();
+    }
+    Expect(571,Diagram && Source==CheckMove.From,43);
+    Tap(575,EKeys::V);
+    if (Frames==581)
+    {
+        const double Along = FPort::CargoAt(CheckMove.To,0,Game.Board().Bays()).Y;
+        FVector2D Front;
+        if (PlayerOwner->ProjectWorldLocationToScreen({-234,Along,13},Front))
+        {
+            Mouse = Front/Scale;
+            Mouse.Y = FMath::Min(High-146.,Mouse.Y);
+            Clicking = true;
+            MarkBays();
+        }
+    }
+    Expect(585,!Diagram && Game.Turns()==3 && Port.Busy(),44);
+    if (Frames==624)
+    {
+        const bool Complete = Game.Hint().Distance==Game.Par-3 && !Port.Busy();
+        UE_LOG(LogTemp,Display,TEXT("Harbor logbook, chart, reduced motion, demo, number keys and mouse verified %d"),Complete?1:0);
+        FPlatformMisc::RequestExitWithStatus(false,Complete?0:45);
+    }
+}
+#endif

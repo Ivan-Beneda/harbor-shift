@@ -4,6 +4,7 @@
     "Category": "Games",
     "Description": "Harbor Shift, a puzzle on a container quay",
     "Plugins": [
+        { "Name": "ProceduralMeshComponent", "Enabled": true },
         { "Name": "AndroidFileServer", "Enabled": false }
     ],
     "Modules": [

@@ -1,28 +1,30 @@
 #pragma once
+
 #include "CoreMinimal.h"
 #include "Yard.h"
 
 class ACameraActor;
 class UMaterialInterface;
+class UProceduralMeshComponent;
 class UStaticMesh;
 class UWorld;
 
-// All scene dimensions are centimetres. X goes towards the open water,
-// positive Y advances along the quay and Z is elevation above the platform.
+// World units are centimetres. X goes towards open water, Y runs along
+// the quay, and Z is the elevation above the platform.
 struct FPort
 {
     static constexpr double Span = 303.0;
     static constexpr double Height = 122.0;
-    static constexpr double Travel = 458.0;
-    static constexpr double Head = 650.0;
-
-    static constexpr uint32 Paint[5] = {0xC5D8DB, 0xF35D3F, 0x119FA6, 0xFFBD32, 0x5C6ED0};
+    static constexpr double Waterline = -151.0;
+    static constexpr double HomeAngle = -11.0;
+    static constexpr uint32 Paint[5] = {0xC5D8DB, 0xED543A, 0x129EAA, 0xFFBD32, 0x6E69CE};
     static FLinearColor Ink(uint32 RGB);
     static FVector CargoAt(int Bay, int Layer, int Bays);
 
     UWorld* World = nullptr;
     UStaticMesh* Cube = nullptr;
     UStaticMesh* Drum = nullptr;
+    UStaticMesh* Cone = nullptr;
     UMaterialInterface* Surface = nullptr;
     ACameraActor* View = nullptr;
 
@@ -31,18 +33,34 @@ struct FPort
     AActor* Truck = nullptr;
     AActor* Grab = nullptr;
     AActor* Ropes = nullptr;
-    AActor* Tugboat = nullptr;
-    AActor* Shimmer = nullptr;
     AActor* Moving = nullptr;
     AActor* Pointer = nullptr;
+    AActor* Tugboat = nullptr;
+    AActor* Foam = nullptr;
+    AActor* Launch = nullptr;
+    AActor* Lighthouse = nullptr;
+    AActor* Marker[2]{};
+    FVector MarkerAt[2]{};
+    UProceduralMeshComponent* Sea = nullptr;
+    TArray<FVector> Waves;
+    TArray<FVector> Slopes;
+    TArray<FVector> Glints[2];
+    int BoatTriangles = 0;
+    int RigStart = 0;
+    int Count = 0;
+    int Depth = 0;
     Harbor::Move Last;
     double FromY = 0;
     FVector Pickup = FVector::ZeroVector;
     FVector Drop = FVector::ZeroVector;
     double Seconds = 0;
+    double LastTide = -1;
     double CurrentY = 0;
     double Progress = 1;
-    int Count = 0;
+    double Travel = 458.0;
+    double Head = 650.0;
+    double EndY = 891.0;
+    bool Reduced = false;
 
     bool Busy() const { return Progress < 1.0; }
     void Init(APlayerController* Player);
@@ -50,11 +68,17 @@ struct FPort
     void BeginTransfer(const Harbor::Shift& Game, Harbor::Move M);
     void Update(double Dt, double Angle, int Mark, double Aspect);
     void Cleanup();
+
 private:
     void ClearFreight();
     void Lighting();
     void Coast();
+    void Quay();
     void Crane();
     void Deck();
     AActor* Freight(int Color);
+    int BuildTug();
+    void MakeSea(AActor* Parent);
+    void Ripples();
+    void Traffic();
 };

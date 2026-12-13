@@ -1,10 +1,65 @@
 #include "../Source/HarborShift/Yard.h"
+#include "../Source/HarborShift/Logbook.h"
 #include <cassert>
 #include <iostream>
 #include <set>
 
+void CheckLogbook()
+{
+    using namespace Harbor;
+    Logbook Book;
+    Shift Game;
+    Book.Start(Game, 2);
+    const Word Original = Game.Start;
+    assert(!Book.Visit(Game, 2) && !Book.Visit(Game, -1) && !Book.Visit(Game, Logbook::Count));
+    assert(!Book.Record(Game) && !Book.InProgress(Game, 2));
+    assert(Game.Lift(Game.Hint().Next));
+    const Word Parked = Game.State;
+    Book.ToggleDemo(Game);
+    assert(Book.Demonstrating && Game.Start == Original && !Game.Turns());
+    while (!Game.Done()) assert(Game.Lift(Game.Hint().Next));
+    assert(!Book.Record(Game) && Book.InProgress(Game, 2));
+    Book.ToggleDemo(Game);
+    assert(!Book.Demonstrating && Game.State == Parked && Game.Turns() == 1);
+
+    assert(Book.Visit(Game, 8));
+    Book.Start(Game, 8, 3);
+    const Word Shuffled = Game.Start;
+    assert(Game.Lift(Game.Hint().Next));
+    Book.ToggleDemo(Game);
+    assert(Game.Lift(Game.Hint().Next));
+    assert(Game.Lift(Game.Hint().Next));
+    assert(Book.Visit(Game, 2)); // Switch away mid-demo.
+    assert(Game.State == Parked && Game.Undo().Valid() && Game.State == Original);
+    assert(Book.InProgress(Game, 8) && !Book.InProgress(Game, 2));
+    assert(Book.Visit(Game, 8) && Game.Turns() == 1 && Game.Start == Shuffled && Book.Variation == 3);
+    while (!Game.Done()) assert(Game.Lift(Game.Hint().Next));
+    assert(!Book.Record(Game) && Book.Finished() == 0);
+
+    for (int I=0; I<Logbook::Count; ++I)
+    {
+        Book.Start(Game, I);
+        if (I != 0)
+        {
+            const Move Out = Game.Hint().Next;
+            assert(Game.Lift(Out) && Game.Lift(Out.Inverse()));
+            while (!Game.Done()) assert(Game.Lift(Game.Hint().Next));
+            assert(Book.Record(Game) && Book.Best[I] == Game.Par + 2);
+            assert(Book.Finished() == I+1 && Book.Finished(true) == I);
+            Book.Start(Game, I);
+        }
+        while (!Game.Done()) assert(Game.Lift(Game.Hint().Next));
+        assert(Book.Record(Game) && Book.Best[I] == Game.Par);
+        assert(!Book.Record(Game) && Book.Finished(true) == I+1);
+        assert(Book.Visit(Game, (I+1)%Logbook::Count) && !Book.InProgress(Game, I));
+        assert(Book.Visit(Game, I) && Game.Turns() == 0);
+    }
+    std::cout << "12 logbook records, shuffled shifts, resume, demo and undo verified.\n";
+}
+
 int main()
 {
+    CheckLogbook();
     using namespace Harbor;
     Shift Game;
     std::size_t States = 0;
