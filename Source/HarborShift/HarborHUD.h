@@ -10,7 +10,7 @@ enum class EHarborSheet { Play, Break, Logbook };
 enum class EHarborGlyph
 {
     None, Crane, Undo, Restart, Chart, Play, Stop, Sound, Muted,
-    Left, Right, Down, Check, Close, Centre, OrbitLeft, OrbitRight, Lamp, Menu, Pause, Medal
+    Left, Right, Down, Check, Close, Centre, OrbitLeft, OrbitRight, Lamp, Menu, Pause, Medal, Moon, Sun
 };
 enum class EHarborCue { Select, Tip, Reject, Catch, Place, Clear };
 
@@ -33,9 +33,11 @@ private:
     FPort Port;
     Harbor::Shift Game;
     Harbor::Logbook Book;
+    Harbor::Logbook OtherBook;
+    Harbor::Move NextMove;
     Harbor::Move Advice;
     EHarborSheet Sheet = EHarborSheet::Play;
-    static constexpr int MenuCount = 8;
+    static constexpr int MenuCount = 9;
     int Cursor = 0;
     int Source = -1;
     int Frames = 0;
@@ -43,6 +45,7 @@ private:
     bool Slovak = false;
     bool Sound = true;
     bool Diagram = false;
+    bool LargePrint = false;
     bool DidSave = false;
     bool NewBest = false;
     bool Clicking = false;
@@ -82,9 +85,14 @@ private:
     Harbor::Move CheckMove;
     double CheckTide = 0;
     void BoardCheck();
+    void WatchCheck();
     void Showcase();
 #endif
     bool Free() const;
+    bool Missed() const;
+    void ChangeService();
+    void UpdateService();
+    void Timetable();
     bool Playing() const;
     bool Finished() const;
 

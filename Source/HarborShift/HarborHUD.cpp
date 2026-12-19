@@ -56,6 +56,7 @@ void AHarborHUD::BeginPlay()
 #if !UE_BUILD_SHIPPING
     Validation |= FParse::Param(Args, TEXT("HarborShowcase")) ||
         FParse::Param(Args, TEXT("HarborBoard")) || FParse::Param(Args, TEXT("HarborReel")) ||
+        FParse::Param(Args, TEXT("HarborWatch")) ||
         FParse::Param(Args, TEXT("HarborQA")) || FParse::Param(Args, TEXT("HarborKeys"));
 #endif
     // QA never reads the player's progress or writes a local record.
@@ -69,12 +70,14 @@ void AHarborHUD::BeginPlay()
     Port.Cone = ConeAsset;
     Port.Surface = MaterialAsset;
     Port.Reduced = FParse::Param(Args, TEXT("HarborStill"));
+    LargePrint = FParse::Param(Args, TEXT("HarborLarge"));
     Port.Init(PlayerOwner);
     int First = 1;
     FParse::Value(Args, TEXT("Shift="), First);
     FParse::Value(Args, TEXT("Orbit="), Angle);
     Angle = FMath::Clamp(Angle, -32.0, 32.0);
     Load(FMath::Clamp(First-1, 0, Harbor::Logbook::Count-1));
+    if (!Validation && FParse::Param(Args, TEXT("HarborNight"))) ChangeService();
     Port.Update(0, Angle, -1, 1.6);
 }
 
@@ -86,7 +89,24 @@ void AHarborHUD::EndPlay(const EEndPlayReason::Type Reason)
 
 bool AHarborHUD::Playing() const { return Sheet == EHarborSheet::Play; }
 bool AHarborHUD::Finished() const { return Game.Done() && !Port.Busy(); }
-bool AHarborHUD::Free() const { return Playing() && !Port.Busy() && !Book.Demonstrating && !Game.Done(); }
+bool AHarborHUD::Free() const { return Playing() && !Port.Busy() && !Book.Demonstrating && !Game.Done() && !Missed(); }
+bool AHarborHUD::Missed() const { return Book.Night && !Game.Done() && !NextMove.Valid(); }
+
+void AHarborHUD::ChangeService()
+{
+    if (Game.Done()) SaveResult();
+    Book.SwitchWatch(Game,OtherBook);
+    Port.SetNight(Book.Night);
+    ResetView();
+    Cue(EHarborCue::Select);
+}
+
+void AHarborHUD::UpdateService()
+{
+    // Recompute only at a board transition. Drawing a frame never searches.
+    NextMove = Book.Suggest(Game);
+    Port.Closed = Book.Blocked(Game);
+}
 
 void AHarborHUD::Load(int Number, unsigned Variation)
 {
@@ -106,6 +126,7 @@ void AHarborHUD::ResetView()
     Cancel();
     DidSave = NewBest = false;
     Sheet = EHarborSheet::Play;
+    UpdateService();
     Port.Rebuild(Game);
     UE_LOG(LogTemp, Display, TEXT("Harbor ready. Shift %d, par %d, %d bays"),
         Game.Level+1, Game.Par, Game.Board().Bays());
@@ -129,7 +150,7 @@ void AHarborHUD::SaveResult()
     if (DidSave) return;
     DidSave = true;
     NewBest = Book.Record(Game);
-    if (!Validation && NewBest)
+    if (!Validation && !Book.Night && NewBest)
     {
         GConfig->SetInt(TEXT("HarborShift.Records"), *RecordName(Game.Level), Book.Best[Game.Level], GGameUserSettingsIni);
         GConfig->Flush(false, GGameUserSettingsIni);
@@ -198,6 +219,11 @@ void AHarborHUD::Cancel()
 void AHarborHUD::Select(int Bay)
 {
     if (!Game.Board().IsBay(Bay) || !Free()) return;
+    if (Port.Closed == Bay)
+    {
+        Notice(T(TEXT("Toto mólo je teraz uzavreté."), TEXT("That bay is closed for this lift.")));
+        return;
+    }
     if (Source == Bay) { Cancel(); return; }
     if (Source == -1)
     {
@@ -216,11 +242,12 @@ void AHarborHUD::Select(int Bay)
 void AHarborHUD::Transfer(Harbor::Move M)
 {
     if (Port.Busy() || !Playing() || Game.Done()) return;
-    if (!Game.Lift(M))
+    if (!Book.Lift(Game,M))
     {
         Notice(T(TEXT("Na tomto móle už nie je miesto."), TEXT("That bay is full. Try another.")));
         return;
     }
+    UpdateService();
     Port.BeginTransfer(Game,M);
     Cancel();
     Autowait = Port.Reduced ? 1.24 : .54;
@@ -230,7 +257,7 @@ void AHarborHUD::Back()
 {
     if (Port.Busy() || !Playing() || Book.Demonstrating) return;
     const auto Return = Game.Undo();
-    if (Return.Valid()) Port.BeginTransfer(Game,Return);
+    if (Return.Valid()) { UpdateService(); Port.BeginTransfer(Game,Return); }
     Cancel();
     DidSave = false;
 }
@@ -239,7 +266,7 @@ void AHarborHUD::Hint()
 {
     if (!Free()) return;
     const auto Step = Game.Hint();
-    Advice = Step.Next;
+    Advice = NextMove;
     Source = Advice.From;
     Remaining = Step.Distance;
     Flash = 0;
@@ -261,12 +288,13 @@ void AHarborHUD::MenuAction(int Row)
     {
         case 0: Open(EHarborSheet::Play); break;
         case 1: Open(EHarborSheet::Logbook); break;
-        case 2: Load(Game.Level,Book.Variation+1); break;
+        case 2: if (Book.Night) ChangeService(); else Load(Game.Level,Book.Variation+1); break;
         case 3: Load(Game.Level); break;
         case 4: Port.Reduced = !Port.Reduced; break;
         case 5: Sound = !Sound; Cue(EHarborCue::Select); break;
         case 6: Slovak = !Slovak; Flash = 0; break;
-        case 7: UKismetSystemLibrary::QuitGame(GetWorld(),PlayerOwner,EQuitPreference::Quit,false); break;
+        case 7: LargePrint = !LargePrint; break;
+        case 8: UKismetSystemLibrary::QuitGame(GetWorld(),PlayerOwner,EQuitPreference::Quit,false); break;
     }
 }
 
@@ -275,7 +303,9 @@ void AHarborHUD::Input(double Dt)
     const auto Key = [this](const FKey& K){ return PlayerOwner->WasInputKeyJustPressed(K); };
     const bool Confirm = Key(EKeys::Enter) || Key(EKeys::SpaceBar);
     const bool Return = Key(EKeys::Escape) || Key(EKeys::P);
+    if (Key(EKeys::N)) { ChangeService(); return; }
     if (Key(EKeys::L)) MenuAction(6);
+    if (Key(EKeys::T)) MenuAction(7);
     if (Key(EKeys::S)) MenuAction(5);
     if (Key(EKeys::M)) MenuAction(4);
     if (Sheet==EHarborSheet::Logbook)
@@ -314,7 +344,7 @@ void AHarborHUD::Input(double Dt)
     if (Key(EKeys::Right)) { Visit(Game.Level+1); return; }
     if (Key(EKeys::R) && !Book.Demonstrating) { Load(Game.Level,Book.Variation); return; }
     if (Finished() && Confirm) { Advance(); return; }
-    if (Key(EKeys::D) && (Book.Demonstrating || Free())) { Demo(); return; }
+    if (Key(EKeys::D) && (Book.Demonstrating || Free() || Missed())) { Demo(); return; }
     if (Key(EKeys::V) && !Finished()) Diagram = !Diagram;
     if (Key(EKeys::C)) Angle = FPort::HomeAngle;
     if (PlayerOwner->IsInputKeyDown(EKeys::Q)) Angle -= 32*Dt;
@@ -324,10 +354,10 @@ void AHarborHUD::Input(double Dt)
     if (Book.Demonstrating && !Game.Done())
     {
         Autowait -= Dt;
-        if (Autowait<=0) Transfer(Game.Hint().Next);
+        if (Autowait<=0 && NextMove.Valid()) Transfer(NextMove);
         return;
     }
-    if (Key(EKeys::Z)) { Back(); return; }
+    if (Key(EKeys::Z) || (Confirm && Missed())) { Back(); return; }
     if (Key(EKeys::H)) Hint();
     if (Confirm && Advice.Valid()) { Transfer(Advice); return; }
     if (Key(EKeys::RightMouseButton)) Cancel();

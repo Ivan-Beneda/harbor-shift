@@ -4,8 +4,8 @@
 #include "InputCoreTypes.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
-#if !UE_BUILD_SHIPPING
 #include "UnrealClient.h"
+#if !UE_BUILD_SHIPPING
 #include "InputKeyEventArgs.h"
 #endif
 
@@ -20,9 +20,24 @@ void AHarborHUD::VerifyFrame()
             FPlatformMisc::RequestExitWithStatus(false, 14);
             return;
         }
-        if (Frames==1) { Load(0); Book.Demonstrating = true; Autowait = 0; }
+        const bool Plates = FParse::Param(FCommandLine::Get(),TEXT("HarborPlates"));
+        const auto Ready = [this,Plates](int Level)
+        {
+            Load(Level);
+            Book.Demonstrating = true;
+            Autowait = Plates ? 1.0 : 0.;
+        };
+        if (Frames==1) Ready(0);
         if (!Port.Busy())
         {
+            if (Book.Night != Port.Night || Port.Closed != Book.Blocked(Game) || Missed())
+            {
+                FPlatformMisc::RequestExitWithStatus(false,15);
+                return;
+            }
+            if (Plates && !Game.Turns() && Autowait>0. && Autowait<=.18)
+                FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Plate%s%02d.png"),
+                    Book.Night ? TEXT("Night") : TEXT("Day"),Game.Level+1),true,false);
             int Expected = 1; // The first actor is the dock.
             for (int I=0; I<Game.Board().Bays(); ++I)
             for (int H=0; H<Game.Board().Height(Game.State,I); ++H)
@@ -40,13 +55,22 @@ void AHarborHUD::VerifyFrame()
                 if (Game.Turns()!=Game.Par) { FPlatformMisc::RequestExitWithStatus(false, 12); return; }
                 if (Game.Level==Harbor::Logbook::Count-1)
                 {
-                    UE_LOG(LogTemp,Display,TEXT("All 12 harbor shifts checked in game"));
-                    FPlatformMisc::RequestExit(false);
+                    if (!Book.Night)
+                    {
+                        UE_LOG(LogTemp,Display,TEXT("All 12 harbor shifts checked in game"));
+                        ChangeService();
+                        Ready(0);
+                    }
+                    else
+                    {
+                        UE_LOG(LogTemp,Display,TEXT("All 12 night watches checked in game"));
+                        FPlatformMisc::RequestExit(false);
+                    }
                 }
-                else { Load(Game.Level+1); Book.Demonstrating = true; Autowait = 0; }
+                else Ready(Game.Level+1);
             }
         }
-        if (Frames>2600) FPlatformMisc::RequestExitWithStatus(false, 13);
+        if (Frames>5200) FPlatformMisc::RequestExitWithStatus(false, 13);
     }
 #if !UE_BUILD_SHIPPING
     else if (FParse::Param(FCommandLine::Get(),TEXT("HarborKeys")))
@@ -68,6 +92,7 @@ void AHarborHUD::VerifyFrame()
     }
     else if (FParse::Param(FCommandLine::Get(),TEXT("HarborShowcase"))) Showcase();
     else if (FParse::Param(FCommandLine::Get(),TEXT("HarborBoard"))) BoardCheck();
+    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborWatch"))) WatchCheck();
     else if (FParse::Param(FCommandLine::Get(),TEXT("HarborReel")))
     {
         if (Frames == 60) { Book.Demonstrating = true; Autowait = 0.28; }
@@ -136,6 +161,85 @@ void AHarborHUD::Showcase()
             Game.Hint().Distance==Game.Par-2 && !Diagram && !Port.Busy();
         UE_LOG(LogTemp,Display,TEXT("Harbor showcase verified %d"),Valid?1:0);
         FPlatformMisc::RequestExitWithStatus(false,Valid?0:47);
+    }
+}
+
+void AHarborHUD::WatchCheck()
+{
+    const auto Tap = [this](int At, const FKey& Key)
+    {
+        if (Frames!=At && Frames!=At+2) return;
+        const bool Down = Frames==At;
+        PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(Key,Down?IE_Pressed:IE_Released,Down?1.f:0.f));
+    };
+    const auto Shot = [this](int At, const TCHAR* File)
+    {
+        if (Frames==At) FScreenshotRequest::RequestScreenshot(File,true,false);
+    };
+    const auto Expect = [this](int At, bool Condition)
+    {
+        if (Frames==At && !Condition)
+        {
+            UE_LOG(LogTemp,Error,TEXT("Watch check failed at %d"),At);
+            FPlatformMisc::RequestExitWithStatus(false,53);
+        }
+    };
+    if (Frames==1) { Load(11); Port.Reduced=true; }
+    Tap(21,EKeys::H);
+    Tap(30,EKeys::Enter);
+    if (Frames==40) CheckState=Game.State;
+    Tap(49,EKeys::N);
+    Expect(70, Book.Night && Port.Night && Game.Turns()==0 && Port.Closed==1);
+    Shot(72,TEXT("Watch.png"));
+    Tap(75,EKeys::Two);
+    Expect(80, Flash>0 && Source<0 && Game.Turns()==0);
+    Shot(82,TEXT("Closed.png"));
+    Tap(85,EKeys::One);
+    Tap(90,EKeys::Two);
+    Expect(95, Source==0 && Game.Turns()==0 && Flash>0);
+    Tap(98,EKeys::Three);
+    Tap(103,EKeys::One);
+    Tap(108,EKeys::Three);
+    Tap(113,EKeys::Five);
+    Expect(120, Missed() && Game.Turns()==1);
+    Shot(121,TEXT("Missed.png"));
+    Tap(125,EKeys::Enter);
+    Expect(132, !Missed() && Game.Turns()==0 && Port.Closed==1);
+    Tap(134,EKeys::V);
+    Tap(141,EKeys::H);
+    Shot(149,TEXT("WatchPlan.png"));
+    Tap(153,EKeys::V);
+    Tap(157,EKeys::M);
+    Tap(162,EKeys::Enter);
+    Shot(181,TEXT("NightLift.png"));
+    Expect(206, Game.Turns()==1 && Port.Closed==3 && !Port.Busy());
+    Tap(210,EKeys::N);
+    Expect(218, !Port.Night && Game.State==CheckState && Game.Turns()==1);
+    Tap(224,EKeys::N);
+    Expect(233, Port.Night && Port.Closed==3 && Game.Turns()==1);
+    Tap(238,EKeys::D);
+    Tap(282,EKeys::D);
+    Expect(291, Game.Turns()==1 && !Book.Demonstrating);
+    Tap(287,EKeys::T);
+    Tap(294,EKeys::P);
+    const bool InitialSize = FParse::Param(FCommandLine::Get(),TEXT("HarborLarge"));
+    Expect(301, LargePrint != InitialSize);
+    Shot(301,TEXT("WatchGuide.png"));
+    Tap(306,EKeys::P);
+    Tap(309,EKeys::T);
+    Tap(312,EKeys::Tab);
+    Expect(319, LargePrint == InitialSize);
+    Shot(319,TEXT("WatchLog.png"));
+    Tap(323,EKeys::Home);
+    Tap(330,EKeys::Enter);
+    Tap(337,EKeys::H);
+    Tap(345,EKeys::Enter);
+    Expect(390, Book.Finished()==1 && OtherBook.Finished()==0 && Finished());
+    Shot(395,TEXT("WatchClear.png"));
+    if (Frames==406)
+    {
+        UE_LOG(LogTemp,Display,TEXT("Harbor night watch input verified"));
+        FPlatformMisc::RequestExitWithStatus(false,0);
     }
 }
 

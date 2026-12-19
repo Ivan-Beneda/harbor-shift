@@ -12,6 +12,7 @@
 namespace HarborUI
 {
 constexpr uint32 Night = 0x102935;
+constexpr uint32 Offshore = 0x0A192F;
 constexpr uint32 Deep = 0x0B202C;
 constexpr uint32 Blue = 0x213F4C;
 constexpr uint32 Edge = 0x385966;
@@ -133,6 +134,18 @@ void AHarborHUD::Icon(EHarborGlyph Shape, float X, float Y, uint32 RGB, float Si
             Arc(0,-3,7.6f,140,400); L(-6,2,-3,6); L(6,2,3,6); L(-4,6,4,6); L(-3,10,3,10); break;
         case G::Menu: for (int I : {-7,0,7}) L(-10,I,10,I); break;
         case G::Pause: L(-4,-8,-4,8,4); L(4,-8,4,8,4); break;
+        case G::Moon:
+            Arc(0,0,10,15,259); Arc(6,-6,9,65,205);
+            L(6,-11,6,-5,1.8f); L(3,-8,9,-8,1.8f); break;
+        case G::Sun:
+            Arc(0,0,6,0,360);
+            for (float S : {-1.f,1.f})
+            {
+                L(0,9*S,0,12*S); L(9*S,0,12*S,0);
+                L(6.5f*S,6.5f*S,8.5f*S,8.5f*S);
+                L(-6.5f*S,6.5f*S,-8.5f*S,8.5f*S);
+            }
+            break;
         case G::Medal:
             Arc(0,-3,7,0,360); L(-5,1,-7,11,2); L(5,1,7,11,2);
             L(-7,11,0,7,2); L(0,7,7,11,2); L(-3,-3,-1,-1,1.6f); L(-1,-1,3,-5,1.6f); break;
@@ -145,7 +158,11 @@ void AHarborHUD::Label(const FString& Value,float X,float Y,float Size,uint32 RG
     if (Value.IsEmpty()) return;
     // Canvas needs a concrete runtime UFont for its cache and blend mode.
     // Ask Slate for the final pixel size instead of stretching a 10 pt glyph.
-    const FSlateFontInfo Font(UEngine::GetLargeFont(), FMath::Max(6.f,Size*Scale*.75f),
+    // Grow secondary type first, keeping the large headings and the actual
+    // mouse targets steady. The final per-line limits still guard both locales.
+    const float Factor = LargePrint ? 1.22f : Scale < .72f ? 1.1f : 1.f;
+    const float Points = Size < 26.f ? FMath::Min(26.f,Size*Factor) : Size;
+    const FSlateFontInfo Font(UEngine::GetLargeFont(), FMath::Max(6.f,Points*Scale*.75f),
         Bold?TEXT("Bold"):TEXT("Regular"));
     FCanvasTextItem Item(FVector2D(FMath::RoundToFloat(X*Scale),FMath::RoundToFloat(Y*Scale)),
         FText::AsCultureInvariant(Value),Font,FPort::Ink(RGB));
@@ -189,8 +206,8 @@ void AHarborHUD::Header()
     using G = EHarborGlyph;
     const bool Live = Playing();
     const float R = Wide-Margin;
-    Solid(0,0,Wide,87,Night);
-    Solid(0,87,Wide,4,Sand);
+    Solid(0,0,Wide,87,Book.Night?Offshore:Night);
+    Solid(0,87,Wide,4,Book.Night?Mint:Sand);
     Icon(G::Crane,Margin+26,45,Sand,1.92f);
     Label(TEXT("Harbor Shift"),Margin+72,43,36,White);
     const float X = R-1002;
@@ -198,7 +215,8 @@ void AHarborHUD::Header()
     if (Button(G::Right,TEXT(""),TEXT(""),X+248,15,54,56,false,Live && Game.Level<Stages-1)) Visit(Game.Level+1);
     const bool Hot = Live && Hit(X+56,15,190,56);
     Panel(X+56,15,190,56,Hot?Glow:Blue);
-    Label(Book.Variation?T(TEXT("OBMENA"),TEXT("SHUFFLE")):T(TEXT("ZMENA"),TEXT("SHIFT")),X+76,30,15,Mist);
+    Label(Book.Night?T(TEXT("NOČNÁ"),TEXT("NIGHT WATCH")):
+        Book.Variation?T(TEXT("OBMENA"),TEXT("SHUFFLE")):T(TEXT("ZMENA"),TEXT("SHIFT")),X+76,30,17,Mist,false,true,127);
     Label(FString::Printf(TEXT("%02d / %02d"),Game.Level+1,Stages),X+76,54,25,White);
     Icon(G::Down,X+219,43,White);
     if (Click(Hot)) Open(EHarborSheet::Logbook);
@@ -206,21 +224,48 @@ void AHarborHUD::Header()
     const int Best = Book.Best[Game.Level];
     const auto Score = [&](const FString& Caption,int N,float At,uint32 Hue)
     {
-        Label(Caption,At,29,16,Mist);
+        Label(Caption,At,29,17,Mist,false,true,105);
         Label(N>=0?FString::FromInt(N):FString(TEXT("–")),At,56,28,Hue);
     };
     Score(T(TEXT("ŤAHY"),TEXT("LIFTS")),Game.Turns(),R-647,White);
-    Score(T(TEXT("MINIMUM"),TEXT("PAR")),Game.Par,R-535,Sand);
-    Score(T(TEXT("REKORD"),TEXT("BEST")),Best && !Book.Variation?Best:-1,R-407,White);
+    Score(Book.Night?T(TEXT("LIMIT"),TEXT("LIMIT")):T(TEXT("MINIMUM"),TEXT("PAR")),Game.Par,R-535,Sand);
+    if (Book.Night) Score(T(TEXT("HOTOVO"),TEXT("CLEARED")),Book.Finished(),R-407,Mint);
+    else Score(T(TEXT("REKORD"),TEXT("BEST")),Best && !Book.Variation?Best:-1,R-407,White);
     if (Button(Sound?G::Sound:G::Muted,TEXT(""),TEXT(""),R-295,17,54,52,false,Live)) MenuAction(5);
     if (Button(G::None,Slovak?TEXT("EN"):TEXT("SK"),TEXT(""),R-231,17,64,52,false,Live)) MenuAction(6);
     if (Button(G::Menu,TEXT("Menu"),TEXT("Esc"),R-157,17,157,52,false,Live)) Open(EHarborSheet::Break);
 
     if (Button(G::Chart,T(TEXT("Plán"),TEXT("Plan")),TEXT("V"),Margin,112,142,50,Diagram && !Finished(),Live && !Finished()))
         Diagram = !Diagram;
+    if (Button(Book.Night?G::Sun:G::Moon,Book.Night?T(TEXT("Denná zmena"),TEXT("Day shift")):
+        T(TEXT("Nočná služba"),TEXT("Night watch")),TEXT("N"),Margin+154,112,236,50,false,Live))
+        ChangeService();
+    if (Book.Night && !Finished()) Timetable();
     if (Button(G::OrbitLeft,TEXT(""),TEXT(""),R-160,112,52,50,false,Live)) Angle = FMath::Max(-32.,Angle-9.);
     if (Button(G::Centre,TEXT(""),TEXT(""),R-106,112,52,50,false,Live)) Angle = FPort::HomeAngle;
     if (Button(G::OrbitRight,TEXT(""),TEXT(""),R-52,112,52,50,false,Live)) Angle = FMath::Min(32.,Angle+9.);
+}
+
+void AHarborHUD::Timetable()
+{
+    using namespace HarborUI;
+    const auto& W = Harbor::Watches[Game.Level];
+    const int N = static_cast<int>(W.Signals.size());
+    const float Width = 194 + 39*N;
+    const float Left = (Wide-Width)*.5f+114;
+    Panel(Left,110,Width,54,Offshore);
+    Icon(EHarborGlyph::Close,Left+26,137,Rust,.85f);
+    Label(T(TEXT("UZÁVERA MÓLA"),TEXT("BAY CLOSED")),Left+47,137,17,White,false,true,127);
+    for (int I=0; I<N; ++I)
+    {
+        const float CX = Left+196+39*I;
+        const bool Now = Game.Turns()==I;
+        const bool Past = Game.Turns()>I;
+        if (Now) Panel(CX-17,116,34,41,Rust);
+        else if (!Past) Panel(CX-17,116,34,41,Blue);
+        Label(FString::FromInt(W.Closed(I)+1),CX,137,Now?25:22,Now?Deep:Past?Mist:White,true);
+        if (Past) Line(CX-12,149,CX+12,125,2.6f,Mint);
+    }
 }
 
 void AHarborHUD::Footer()
@@ -233,7 +278,7 @@ void AHarborHUD::Footer()
     const bool First = Game.Level == 0 && !Game.Turns() && !Book.Variation;
     const float R = Wide-Margin;
     const float Y = High-108;
-    Solid(0,Y,Wide,108,Night);
+    Solid(0,Y,Wide,108,Book.Night?Offshore:Night);
     FString Kicker;
     FString Copy;
     if (Finished())
@@ -262,6 +307,11 @@ void AHarborHUD::Footer()
         Solid(Margin,Y+87,239,3,Edge);
         Solid(Margin,Y+87,239*float(Port.Progress),3,Sand);
     }
+    else if (Missed())
+    {
+        Kicker = T(TEXT("MIMO LIMITU"),TEXT("MISSED WINDOW"));
+        Copy = T(TEXT("Do limitu sa už nezmestíš. Vráť ťah."),TEXT("The route no longer fits. Undo the last lift."));
+    }
     else if (Tip)
     {
         Kicker = (Slovak ? FString::Printf(TEXT("TIP     /     DO CIEĽA OSTÁVA ŤAHOV  %d"),Remaining) :
@@ -277,6 +327,13 @@ void AHarborHUD::Footer()
             FString::Printf(TEXT("BAY  %d     /     RIGHT-CLICK TO CANCEL"),Source+1));
         Copy = T(TEXT("Vyber cieľ pre horný kontajner."),TEXT("Choose an open bay for the top container."));
     }
+    else if (Book.Night)
+    {
+        Kicker = Slovak ? FString::Printf(TEXT("NOČNÁ SLUŽBA     /     MÓLO %d JE UZAVRETÉ"),Port.Closed+1) :
+            FString::Printf(TEXT("NIGHT WATCH     /     BAY %d CLOSED"),Port.Closed+1);
+        Copy = T(TEXT("Dodrž limit ťahov. Každý ťah má vlastnú uzáveru."),
+            TEXT("Finish in exactly the allotted lifts. Watch the closures."));
+    }
     else
     {
         Kicker = (Slovak ? FString::Printf(TEXT("VYBER MÓLO     /     MYŠ ALEBO KLÁVESY  1 – %d"),Game.Board().Bays()) :
@@ -286,9 +343,9 @@ void AHarborHUD::Footer()
             FString::Printf(TEXT("Pick bay %d, then the bay with matching stripes."), Game.Hint().Next.From+1));
         else Copy = T(TEXT("Pruhy na kontajneri a na móle sa majú zhodovať."),TEXT("Match the stripes on the containers and the quay."));
     }
-    Label(Kicker,Margin,Y+34,16,Flash>0?Rust:Sand,false,true,R-Margin-775);
+    Label(Kicker,Margin,Y+34,18,(Flash>0 || Missed())?Rust:Sand,false,true,R-Margin-775);
     Label(Copy,Margin,Y+67,23,White,false,true,R-Margin-775);
-    if (Button(G::Undo,T(TEXT("Späť"),TEXT("Undo")),TEXT("Z"),R-741,Y+24,152,60,false,Playing() && !DemoOn && !Port.Busy() && Game.Turns()>0)) Back();
+    if (Button(G::Undo,T(TEXT("Späť"),TEXT("Undo")),Missed()?TEXT("Enter"):TEXT("Z"),R-741,Y+24,152,60,Missed(),Playing() && !DemoOn && !Port.Busy() && Game.Turns()>0)) Back();
     if (Button(G::Restart,T(TEXT("Odznova"),TEXT("Restart")),TEXT("R"),R-577,Y+24,187,60,false,Playing() && !DemoOn)) Load(Game.Level,Book.Variation);
     if (Button(Tip?G::Check:G::Lamp,Tip?T(TEXT("Vykonať"),TEXT("Apply")):T(TEXT("Tip"),TEXT("Hint")),
         Tip?TEXT("Enter"):TEXT("H"),R-378,Y+24,190,60,Free(),Free()))
@@ -297,7 +354,7 @@ void AHarborHUD::Footer()
         else Hint();
     }
     if (Button(DemoOn?G::Stop:G::Play,DemoOn?T(TEXT("Stop"),TEXT("Stop")):T(TEXT("Ukážka"),TEXT("Demo")),
-        TEXT("D"),R-176,Y+24,176,60,DemoOn,Live && (Free() || DemoOn))) Demo();
+        TEXT("D"),R-176,Y+24,176,60,DemoOn,Live && (Free() || DemoOn || Missed()))) Demo();
 }
 
 void AHarborHUD::Badge(int Bay,float X,float Y,bool Hot)
@@ -306,8 +363,11 @@ void AHarborHUD::Badge(int Bay,float X,float Y,bool Hot)
     const bool Spare = Bay==Game.Board().Bays()-1;
     const bool Selected = Source==Bay;
     const bool Target = Advice.To==Bay;
-    const bool Bright = Target || Selected;
-    const uint32 Base = Target?Mint:Selected?Sand:Hot?Glow:Night;
+    const bool Closed = Port.Closed==Bay;
+    const bool Open = !Closed && !Selected && Source>=0 &&
+        Game.Board().Height(Game.State,Bay)<Game.Board().Depth;
+    const bool Bright = Target || Selected || Closed;
+    const uint32 Base = Closed?Rust:Target?Mint:Selected?Sand:Hot?Glow:Night;
     const uint32 Ink = Bright?Deep:White;
     const uint32 Accent = Bright?Deep:Stripes[Spare?0:Bay+1];
     Panel(X-66,Y-23,132,52,Deep);
@@ -316,11 +376,23 @@ void AHarborHUD::Badge(int Bay,float X,float Y,bool Hot)
     if (Spare)
         Label(T(TEXT("Rezerva"),TEXT("Spare")),X+18,Y,18,Ink,true,true,78);
     else for (int I=0; I<=Bay; ++I) Solid(X+14+(I-Bay*.5f)*13,Y-12,7,24,Accent);
-    if (Bright)
+    if (Closed)
+    {
+        Panel(X-66,Y-57,132,34,Offshore);
+        Icon(EHarborGlyph::Close,X-48,Y-40,Rust,.7f);
+        Label(T(TEXT("ZAVRETÉ"),TEXT("CLOSED")),X+11,Y-40,17,Rust,true,true,91);
+    }
+    else if (Bright)
     {
         const FString Direction = Selected?T(TEXT("ODTIAĽTO"),TEXT("FROM")):T(TEXT("SEM"),TEXT("TO"));
-        Panel(X-50,Y-53,100,34,Base);
-        Label(Direction,X,Y-37,15,Deep,true);
+        Panel(X-57,Y-55,114,34,Base);
+        Label(Direction,X,Y-39,17,Deep,true);
+    }
+    else if (Source>=0)
+    {
+        Panel(X-49,Y-54,98,33,Open?Mint:Deep);
+        if (Open) Icon(EHarborGlyph::Down,X,Y-38,Deep,1.2f);
+        else Label(T(TEXT("PLNÉ"),TEXT("FULL")),X,Y-38,17,Mist,true);
     }
 }
 
@@ -381,7 +453,8 @@ void AHarborHUD::Plan()
     Panel(X,Y+6,W,H,Deep);
     Panel(X,Y,W,H,Night);
     Label(T(TEXT("Plán móla"),TEXT("Cargo plan")),X+38,Y+39,30,White);
-    Label(T(TEXT("Presúvať môžeš len horný kontajner."),TEXT("Only the top container can move.")),X+39,Y+76,20,Mist,false,false);
+    Label(Book.Night?T(TEXT("Uzavreté mólo neprijíma ani nevydáva náklad."),TEXT("A closed bay cannot send or receive cargo.")):
+        T(TEXT("Presúvať môžeš len horný kontajner."),TEXT("Only the top container can move.")),X+39,Y+76,20,Mist,false,false,W-150);
     if (Button(G::Close,TEXT(""),TEXT(""),X+W-85,Y+25,48,48)) Diagram = false;
     for (int Bay=0; Bay<Board.Bays(); ++Bay)
     {
@@ -421,47 +494,51 @@ void AHarborHUD::Menu()
     Label(T(TEXT("1.  Vyber horný kontajner."),TEXT("1.  Pick a top container.")),X+48,Y+178,22,White);
     Label(T(TEXT("2.  Vyber mólo s voľným miestom."),TEXT("2.  Pick a bay with room.")),X+48,Y+218,22,White);
     Label(T(TEXT("3.  Zoraď náklad podľa pruhov."),TEXT("3.  Match each bay’s stripe count.")),X+48,Y+258,22,White);
-    Label(T(TEXT("Rezerva vpravo slúži na odkladanie."),TEXT("Use the spare bay on the right to park cargo.")),X+48,Y+315,20,Mist,false,false,443);
-    Label(T(TEXT("Nakoniec musí zostať prázdna."),TEXT("Leave it empty when you finish.")),X+48,Y+346,20,Mist,false,false);
+    Label(Book.Night?T(TEXT("Dodrž limit. Uzávery čítaj zľava doprava."),TEXT("Meet the limit. Read closures left to right.")):
+        T(TEXT("Rezerva vpravo slúži na odkladanie."),TEXT("Use the spare bay on the right to park cargo.")),X+48,Y+315,20,Mist,false,false,443);
+    Label(Book.Night?T(TEXT("Mólo s krížikom je na jeden ťah uzavreté."),TEXT("The marked bay is closed for one lift.")):
+        T(TEXT("Nakoniec musí zostať prázdna."),TEXT("Leave it empty when you finish.")),X+48,Y+346,20,Mist,false,false,443);
     Solid(X+48,Y+389,428,2,Blue);
     Label(T(TEXT("OVLÁDANIE"),TEXT("CONTROLS")),X+48,Y+428,17,Sand);
     const auto Help = [&](int Row, const FString& Key, const FString& Action)
     {
         const float CY = Y+473+35*Row;
-        Label(Key,X+48,CY,19,Mist);
+        Label(Key,X+48,CY,19,Mist,false,true,149);
         Label(Action,X+205,CY,19,White,false,false,285);
     };
     Help(0,TEXT("1 – 5"),T(TEXT("Výber móla"),TEXT("Pick a bay")));
     Help(1,TEXT("Q / E      C"),T(TEXT("Otáčanie a stred kamery"),TEXT("Orbit and centre camera")));
     Help(2,TEXT("V      H      D"),T(TEXT("Plán, tip, ukážka"),TEXT("Plan, hint, demo")));
     Help(3,TEXT("Z      R"),T(TEXT("Späť, odznova"),TEXT("Undo, restart")));
+    Help(4,TEXT("N"),T(TEXT("Denná a nočná služba"),TEXT("Day shift and night watch")));
 
     const auto Yes = T(TEXT("Zap."),TEXT("On"));
     const auto No = T(TEXT("Vyp."),TEXT("Off"));
     const FString Captions[MenuCount]{
         T(TEXT("Pokračovať"),TEXT("Resume")),
         T(TEXT("Denník zmien"),TEXT("Shift log")),
-        T(TEXT("Zamiešať náklad"),TEXT("Shuffle cargo")),
-        T(TEXT("Pôvodné rozloženie"),TEXT("Original layout")),
+        Book.Night?T(TEXT("Denná zmena"),TEXT("Day shift")):T(TEXT("Zamiešať náklad"),TEXT("Shuffle cargo")),
+        Book.Night?T(TEXT("Odznova"),TEXT("Restart")):T(TEXT("Pôvodné rozloženie"),TEXT("Original layout")),
         T(TEXT("Obmedziť pohyb"),TEXT("Reduce motion")),
         T(TEXT("Zvuk"),TEXT("Sound")),
         T(TEXT("Jazyk"),TEXT("Language")),
+        T(TEXT("Väčšie písmo"),TEXT("Large text")),
         T(TEXT("Ukončiť hru"),TEXT("Quit game"))
     };
-    const FString Keys[MenuCount]{TEXT("Esc"),TEXT("Tab"),TEXT(""),TEXT(""),TEXT("M"),TEXT("S"),TEXT("L"),TEXT("")};
+    const FString Keys[MenuCount]{TEXT("Esc"),TEXT("Tab"),TEXT(""),TEXT(""),TEXT("M"),TEXT("S"),TEXT("L"),TEXT("T"),TEXT("")};
     for (int I=0; I<MenuCount; ++I)
     {
         const float CX = X+523;
-        const float CY = Y+40+I*65;
+        const float CY = Y+28+I*59;
         const bool Hot = Hit(CX,CY,462,56);
         const bool Focus = Cursor==I;
         const uint32 Ink = Focus?Deep:White;
         Panel(CX,CY,462,56,Focus?Sand:Hot?Glow:Blue);
-        Label(Captions[I],CX+23,CY+28,21,Ink);
-        if (I==4 || I==5 || I==6)
+        Label(Captions[I],CX+23,CY+28,21,Ink,false,true,I>=4 && I<=7?233:353);
+        if (I>=4 && I<=7)
         {
-            const FString Setting = I==6 ? T(TEXT("Slovenčina"),TEXT("English")) : (I==5?Sound:Port.Reduced)?Yes:No;
-            Label(Setting,CX+323,CY+28,19,Focus?Deep:Mint,true);
+            const FString Setting = I==6 ? T(TEXT("Slovenčina"),TEXT("English")) : (I==5?Sound:I==7?LargePrint:Port.Reduced)?Yes:No;
+            Label(Setting,CX+323,CY+28,19,Focus?Deep:Mint,true,true,118);
         }
         if (!Keys[I].IsEmpty())
         {
@@ -471,7 +548,9 @@ void AHarborHUD::Menu()
         else Icon(G::Right,CX+416,CY+28,Ink,.85f);
         if (Click(Hot)) { Cursor = I; MenuAction(I); return; }
     }
-    const FString HelpText = Cursor==2 || Cursor==3 ?
+    const FString HelpText = Cursor==2 && Book.Night ?
+        T(TEXT("Nočná služba zostane otvorená."),TEXT("Your night watch will stay open.")) :
+        Cursor==2 || Cursor==3 ?
         T(TEXT("Nahradí aktuálne rozloženie a vynuluje ťahy."),TEXT("Replaces this layout and resets your lifts.")) :
         T(TEXT("Šípky vyberajú, Enter potvrdí výber."),TEXT("Use the arrows to choose and Enter to confirm."));
     Label(HelpText,X+754,Y+588,18,Mist,true,false,462);
@@ -484,7 +563,7 @@ void AHarborHUD::Picker()
     const float X = (Wide-1128)*.5f;
     const float Y = (High-678)*.5f;
     Shade(X,Y,1128,678);
-    Label(T(TEXT("Denník zmien"),TEXT("Shift log")),X+46,Y+58,40,White);
+    Label(Book.Night?T(TEXT("Nočná služba"),TEXT("Night watch")):T(TEXT("Denník zmien"),TEXT("Shift log")),X+46,Y+58,40,White);
     Icon(G::Check,X+488,Y+59,Mint);
     Label(Slovak?FString::Printf(TEXT("Hotovo  %d / %d"),Book.Finished(),Stages):
         FString::Printf(TEXT("Cleared  %d / %d"),Book.Finished(),Stages),X+512,Y+59,21,White);
@@ -522,7 +601,7 @@ void AHarborHUD::Picker()
         if (Current || Parked)
         {
             const FString State = Current ? T(TEXT("TERAZ"),TEXT("CURRENT")) : T(TEXT("POKRAČOVAŤ"),TEXT("RESUME"));
-            Label(State,CX+146,CY+32,15,Focus?Night:Mint,true);
+            Label(State,CX+146,CY+32,15,Focus?Night:Mint,true,true,147);
         }
         if (Record)
             Icon(Record==Stage.Minimum?G::Medal:G::Check,CX+250,CY+31,Focus?Deep:Record==Stage.Minimum?Sand:Mint,1.25f);
@@ -533,7 +612,8 @@ void AHarborHUD::Picker()
     }
     Label(T(TEXT("Šípky vyberajú   /   Enter otvorí zmenu   /   Esc späť"),
         TEXT("Arrows to select   /   Enter to open   /   Esc to return")),X+48,Y+618,18,White,false,true,492);
-    Label(T(TEXT("Rozpracované zmeny zostanú otvorené do konca hry."),
+    Label(Book.Night?T(TEXT("Nočné výsledky platia do ukončenia hry."),TEXT("Night results last until you quit.")):
+        T(TEXT("Rozpracované zmeny zostanú otvorené do konca hry."),
         TEXT("Unfinished shifts stay open until you quit.")),X+565,Y+618,18,Mist,false,false,518);
 }
 
@@ -549,6 +629,7 @@ void AHarborHUD::Result()
         Perfect ? T(TEXT("Bez jediného ťahu navyše"),TEXT("Right on par")) :
         T(TEXT("Loď môže odplávať"),TEXT("Cleared for departure"));
     const auto Note = DemoOn ? T(TEXT("TVOJ POSTUP ZOSTAL ZACHOVANÝ"),TEXT("YOUR POSITION IS SAFE")) :
+        Book.Night ? T(TEXT("NOČNÁ SLUŽBA     /     V LIMITE"),TEXT("NIGHT WATCH     /     ON SCHEDULE")) :
         NewBest ? T(TEXT("NOVÝ REKORD"),TEXT("NEW BEST")) :
         Book.Variation ? T(TEXT("ZAMIEŠANÝ NÁKLAD"),TEXT("SHUFFLED CARGO")) : T(TEXT("ZMENA HOTOVÁ"),TEXT("SHIFT CLEARED"));
     Panel(X,Y+6,704,301,Deep);

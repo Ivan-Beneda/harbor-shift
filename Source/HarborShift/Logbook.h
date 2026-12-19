@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Yard.h"
+#include "NightWatch.h"
+#include <utility>
 
 namespace Harbor
 {
@@ -27,7 +28,7 @@ class Logbook
     void Resume(Shift& Game, int Index)
     {
         const auto& Slot = Slots[Index];
-        Variation = Slot.Variation;
+        Variation = Night ? Watches[Index].Variation : Slot.Variation;
         Game.Load(Index, Variation);
         for (const Move M : Slot.Steps) Game.Lift(M);
         Demonstrating = false;
@@ -38,6 +39,38 @@ public:
     std::array<int, Schedule.size()> Best{};
     unsigned Variation = 0;
     bool Demonstrating = false;
+    bool Night = false;
+
+    // Each edition has twelve in-memory slots. The active chart stays in
+    // Game. The night log never reads or writes the daytime settings.
+    void SwitchWatch(Shift& Game, Logbook& Other)
+    {
+        Park(Game);
+        const int Level = Game.Level;
+        Other.Night = !Night;
+        std::swap(*this, Other);
+        Resume(Game, Level);
+    }
+
+    int Blocked(const Shift& Game) const
+    {
+        return Night ? Watches[Game.Level].Closed(Game.Turns()) : -1;
+    }
+
+    Move Suggest(const Shift& Game) const
+    {
+        return Night ? NightHint(Game) : Game.Hint().Next;
+    }
+
+    bool Lift(Shift& Game, Move M) const
+    {
+        if (Night)
+        {
+            const int Block = Blocked(Game);
+            if (Block < 0 || M.From == Block || M.To == Block) return false;
+        }
+        return Game.Lift(M);
+    }
 
     bool InProgress(const Shift& Game, int Index) const
     {
@@ -59,7 +92,7 @@ public:
         if (Index < 0 || Index >= Count) return;
         Demonstrating = false;
         Slots[Index] = {};
-        Variation = Layout;
+        Variation = Night ? Watches[Index].Variation : Layout;
         Game.Load(Index, Variation);
     }
 
@@ -84,7 +117,8 @@ public:
 
     bool Record(const Shift& Game)
     {
-        if (Demonstrating || Variation || !Game.Done() || Game.Turns() == 0) return false;
+        if (Demonstrating || (!Night && Variation) || !Game.Done() || Game.Turns() == 0) return false;
+        if (Night && Game.Turns() != Game.Par) return false;
         int& Score = Best[Game.Level];
         if (Score > 0 && Score <= Game.Turns()) return false;
         Score = Game.Turns();

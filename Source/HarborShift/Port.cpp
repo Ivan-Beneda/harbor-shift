@@ -2,6 +2,8 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/PointLightComponent.h"
+#include "ProceduralMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/StaticMesh.h"
@@ -108,29 +110,72 @@ void FPort::Init(APlayerController* Player)
     Lens->PostProcessSettings.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
     Lens->PostProcessSettings.AutoExposureApplyPhysicalCameraExposure = false;
     Player->SetViewTarget(View);
-    Lighting();
     Coast();
+    Lighting();
     RigStart = Scenery.Num();
 }
 
 void FPort::Lighting()
 {
-    auto Sun = [this](FRotator Direction, float Strength, uint32 RGB, bool Shadows)
+    auto Directional = [this](int Index, FRotator Direction, bool Shadows)
     {
         auto* Source = World->SpawnActor<ADirectionalLight>();
         auto* Key = CastChecked<UDirectionalLightComponent>(Source->GetLightComponent());
         Key->SetMobility(EComponentMobility::Movable);
-        Key->SetIntensity(Strength);
-        Key->SetLightColor(Ink(RGB));
+        Sun[Index] = Key;
         Key->SetCastShadows(Shadows);
         Key->SetDynamicShadowDistanceMovableLight(6000.0f);
         Source->SetActorRotation(Direction);
         Scenery.Add(Source);
     };
-    Sun(FRotator(-51, 36, 0), 5.1f, 0xFFE2BE, true);
-    Sun(FRotator(-25, -124, 0), 3.1f, 0xB6D7FF, false);
-    Sun(FRotator(-20, -32, 0), 2.55f, 0xD5EDFF, false);
-    Sun(FRotator(23, 12, 0), .62f, 0xACF5E9, false);
+    Directional(0, FRotator(-51, 36, 0), true);
+    Directional(1, FRotator(-25, -124, 0), false);
+    Directional(2, FRotator(-20, -32, 0), false);
+    Directional(3, FRotator(23, 12, 0), false);
+
+    // Three work lights follow the width of the yard. The remaining pools
+    // of light belong to the lantern, Brízka, the pier and the operator's cab.
+    const float Power[] = {39,39,39,9,3.8f,6,6,2.1f};
+    const float Reach[] = {780,780,780,400,310,360,360,151};
+    for (int I = 0; I < 8; ++I)
+    {
+        auto* Owner = I==4 ? Tugboat : Lighthouse;
+        auto* Lamp = NewObject<UPointLightComponent>(Owner);
+        Lamps[I] = Lamp;
+        Owner->AddInstanceComponent(Lamp);
+        Lamp->SetupAttachment(Owner->GetRootComponent());
+        Lamp->SetMobility(EComponentMobility::Movable);
+        Lamp->SetIntensityUnits(ELightUnits::Candelas);
+        Lamp->SetIntensity(Power[I]);
+        Lamp->SetAttenuationRadius(Reach[I]);
+        Lamp->SetSourceRadius(I >= 3 ? 22.f : 40.f);
+        Lamp->SetLightColor(Ink(I >= 3 ? 0xFFC36A : 0xFFDFB1));
+        Lamp->SetCastShadows(false);
+        Lamp->RegisterComponent();
+    }
+    Lamps[3]->SetRelativeLocation({467.,1190.,181.});
+    Lamps[4]->SetRelativeLocation({-94.,-37.,168.});
+    SetNight(false);
+}
+
+void FPort::SetNight(bool Enabled)
+{
+    Night = Enabled;
+    const uint32 Daylight[] = {0xFFE2BE, 0xB6D7FF, 0xD5EDFF, 0xACF5E9};
+    const uint32 Moonlight[] = {0x78ABFF, 0x69A1FD, 0xA7BEFD, 0x69BAEA};
+    const float DayLux[] = {5.1f, 3.1f, 2.55f, .62f};
+    const float NightLux[] = {1.24f, 1.53f, .54f, .19f};
+    for (int I = 0; I < 4; ++I)
+    {
+        Sun[I]->SetIntensity(Night ? NightLux[I] : DayLux[I]);
+        Sun[I]->SetLightColor(Ink(Night ? Moonlight[I] : Daylight[I]));
+    }
+    for (auto* Lamp : Lamps) Lamp->SetVisibility(Night);
+    const uint32 DayWater[] = {0x107F8A, 0x37A3A6, 0x96E4D5};
+    const uint32 NightWater[] = {0x237C88, 0x429CA5, 0x91D4ED};
+    for (int I = 0; I < 3; ++I)
+        if (auto* Tint = Cast<UMaterialInstanceDynamic>(Sea->GetMaterial(I)))
+            Tint->SetVectorParameterValue(TEXT("Color"), Ink(Night ? NightWater[I] : DayWater[I]));
 }
 
 void FPort::Coast()
@@ -300,6 +345,13 @@ void FPort::Quay()
     }
     for (int S : {-1,1})
     {
+        // Hooded pier lights sit midway between the rubber fenders.
+        const double LampY = S*(Edge-59)*(1.-5./Spans);
+        Land.Box(Navy,-333,LampY,-64,12,64,36);
+        Land.Box(Cream,-341,LampY,-64,7,48,20);
+        Land.Box(Iron,-344,LampY,-48,32,69,6);
+        for (int I : {-1,1}) Land.Box(Iron,-346,LampY+12*I,-64,4,3,23);
+        Lamps[S<0 ? 5 : 6]->SetWorldLocation({-377.,LampY,-66.});
         Land.Box(0x6A7E82,S*229,0,1.3,52,2*Edge,3);
         Land.Box(Navy,S*229,0,4,15,2*Edge,7);
         Land.Box(Zinc,S*229,0,8,8,2*Edge,4);
@@ -431,6 +483,18 @@ void FPort::Crane()
         Cursor.Box(Cream,0,Side*135,17,208,10,9);
     }
     Pointer = Cursor.Body;
+
+    FAssembly Gate(*this, true, false);
+    Barricade = Gate.Body;
+    Gate.Box(Cream, -154, 0, 49, 12, 247, 26);
+    for (int I = -2; I <= 2; ++I)
+        Gate.Part(false, Red, {-154., I*47., 49.}, {14., 24., 28.}, FRotator(0,0,-22));
+    for (int S : {-1,1})
+    {
+        Gate.Box(Navy, -154, S*117, 41, 18, 19, 67);
+        Gate.Cylinder(Gold, -154, S*117, 79, 16, 11);
+    }
+    Barricade->SetActorHiddenInGame(true);
 }
 
 AActor* FPort::Freight(int Color)
@@ -509,6 +573,9 @@ void FPort::Rebuild(const Harbor::Shift& Game)
         Travel = 17 + Depth * Height + 72;
         Head = Travel + 193;
         Lighthouse->SetActorLocation({0.,80.*(Count-3),0.});
+        for (int I = 0; I < 3; ++I)
+            Lamps[I]->SetWorldLocation({-262., (I-1)*EndY*.63, Head-112.});
+        Lamps[7]->SetWorldLocation({-275.,31.-EndY,Head-32.});
         MarkerAt[1].Y = 1095.+55.*(Count-3);
         Traffic();
         Quay();
@@ -585,6 +652,8 @@ void FPort::Update(double Dt, double Angle, int Mark, double Aspect)
     Grab->SetActorLocation({0,CurrentY,HookZ});
     Ropes->SetActorLocation({0,CurrentY,Head});
     Ropes->SetActorScale3D({1,1,(Head-HookZ-35.0)/100.0});
+    Barricade->SetActorHiddenInGame(Closed<0 || Busy());
+    if (Closed>=0) Barricade->SetActorLocation({0,CargoAt(Closed,0,Count).Y,0});
     Pointer->SetActorHiddenInGame(Mark<0 || Busy());
     if (Mark>=0) Pointer->SetActorLocation({0,CargoAt(Mark,0,Count).Y, 2+3*FMath::Sin(Seconds*5)});
 }

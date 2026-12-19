@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#102638" />
     <meta
       name="description"
-      content="Harbor Shift · 12 crane puzzles. C++ and WebAssembly. Ivan Beneda."
+      content="Harbor Shift · 12 day shifts and 12 night watches. C++ and WebAssembly. Ivan Beneda."
     />
     <title>Harbor Shift · Ivan Beneda</title>
     <link rel="icon" href="data:," />
@@ -45,6 +45,10 @@
           <button id="menu" class="icon" data-icon="menu" aria-haspopup="dialog"></button>
         </div>
       </header>
+      <div id="signals" hidden>
+        <span class="signalLabel"><i data-icon="close"></i><b></b></span>
+        <ol></ol>
+      </div>
       <section class="stage" aria-label="Prístav">
         <canvas id="canvas" aria-hidden="true"></canvas>
         <div id="plan" hidden></div>
@@ -54,7 +58,10 @@
           <button id="front" class="icon" data-icon="focus"></button>
           <button id="turnRight" class="icon" data-icon="orbitR"></button>
         </div>
-        <button id="view"><i data-icon="layer"></i><span></span></button>
+        <div id="viewTools">
+          <button id="view"><i data-icon="layer"></i><span></span></button>
+          <button id="watch" aria-keyshortcuts="N"><i></i><span></span><b></b></button>
+        </div>
         <div id="intro"><span></span><i></i></div>
       </section>
       <footer>

@@ -224,6 +224,18 @@ export function quay(n, d) {
   return b.join();
 }
 
+export function barrier() {
+  const b = new Kit();
+  b.box(light, 0, 0.53, 1.49, 2.49, 0.24, 0.11);
+  for (let i = -2; i <= 2; i++)
+    b.box(red, i * 0.44, 0.53, 1.49, 0.205, 0.258, 0.135, -0.35);
+  for (const sign of [-1, 1]) {
+    b.box(ink, sign * 1.21, 0.39, 1.49, 0.132, 0.78, 0.17);
+    b.round(yellow, sign * 1.21, 0.8, 1.49, 0.143, 0.118);
+  }
+  return b.join(false);
+}
+
 export function crane() {
   const t = new Kit(),
     g = new Kit(),
@@ -402,12 +414,18 @@ export function water() {
   const ocean = new T.Mesh(
     new T.PlaneGeometry(200, 150),
     new T.ShaderMaterial({
-      uniforms: { time: { value: 0 }, tug: { value: new T.Vector2() }, pierSpan: { value: 7 } },
+      uniforms: {
+        time: { value: 0 },
+        tug: { value: new T.Vector2() },
+        pierSpan: { value: 7 },
+        night: { value: 0 },
+      },
       vertexShader: `varying vec2 world;
  void main(){vec4 p=modelMatrix*vec4(position,1.0);world=p.xz;gl_Position=projectionMatrix*viewMatrix*p;}`,
       fragmentShader: `varying vec2 world;
  uniform float time;
  uniform float pierSpan;
+ uniform float night;
  uniform vec2 tug;
  float hash(vec2 p){return fract(sin(dot(mod(p,91.),vec2(71.37,63.15)))*3584.15);}
  float line(float d,float size){return 1.-smoothstep(size,size+0.022,abs(d));}
@@ -416,8 +434,8 @@ export function water() {
    float t=time;
    float surf=sin(p.x*.62+sin(p.y*.59+.45*t)+t*.39)+cos(p.y*1.3+.36*t);
    float glint=sin(.4*p.x+4.4*p.y+.4*surf+1.1*t);
-   vec3 deep=vec3(.008,.193,.231);
-   vec3 shallow=vec3(.015,.477,.457);
+   vec3 deep=mix(vec3(.008,.193,.231),vec3(.004,.012,.055),night);
+   vec3 shallow=mix(vec3(.015,.477,.457),vec3(.013,.083,.167),night);
    vec3 c=mix(deep,shallow,clamp(.7+.07*surf+.045*glint+.024*p.y,0.,1.));
    vec2 uv=vec2(p.x*.62+.55*t,p.y*5.7+.24*sin(.61*p.x+t));
    uv.x+=hash(vec2(floor(uv.y),3.))*13.;
@@ -426,7 +444,16 @@ export function water() {
    float chance=hash(cell);
    float flicker=.55+.45*sin(t*1.45+13.*chance+glint*.28);
    float flecks=line(r.y,.062+.075*chance)*(1.-smoothstep(.067,.119+flicker*.279,abs(r.x)));
-   c+=vec3(.54,.784,.814)*flecks*(chance>.79?flicker:.0);
+   c+=mix(vec3(.54,.784,.814),vec3(.07,.33,.79),night)*flecks*(chance>.79?flicker:.0);
+   if(night>.5){
+     // Broken amber streaks below the tug, lantern and pier lights.
+     vec2 a=p-tug;
+     float y=p.y+.17*surf;
+     float lantern=exp(-abs(p.x-8.575+.3*surf)*1.6-.39*abs(y+8.1));
+     float ship=exp(-abs(a.x+.16*surf)*1.6-1.6*abs(a.y-1.13));
+     float dock=exp(-1.85*abs(y-3.2))*smoothstep(.2,.8,cos(p.x*1.25+.32*surf));
+     c+=vec3(.97,.41,.062)*(lantern+ship+dock)*(.16+.48*flecks+.09*glint);
+   }
    c*=1.-.22*flecks*step(chance,.22);
    float edge=length(max(abs(p-vec2(.34,-.6))-vec2(pierSpan,3.23),vec2(0.)));
    c*=mix(.53,1.,smoothstep(.0,.63,edge));
@@ -435,7 +462,7 @@ export function water() {
    vec2 wake=p-tug;
    float w=abs(wake.y)-.24+.307*(wake.x-2.)-.096*sin(wake.x*3.+t*3.+surf);
    foam+=line(w,.113)*smoothstep(-6.1,-.8,wake.x)*(1.-smoothstep(1.44,2.22,wake.x))*(.62+.31*glint);
-   c=mix(c,vec3(.77,.94,.892),clamp(foam,0.,1.));
+   c=mix(c,mix(vec3(.77,.94,.892),vec3(.13,.41,.56),night),clamp(foam,0.,1.));
    gl_FragColor=vec4(c,1.);
    #include <colorspace_fragment>
  }`,

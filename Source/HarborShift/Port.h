@@ -5,6 +5,8 @@
 
 class ACameraActor;
 class UMaterialInterface;
+class UDirectionalLightComponent;
+class UPointLightComponent;
 class UProceduralMeshComponent;
 class UStaticMesh;
 class UWorld;
@@ -35,6 +37,11 @@ struct FPort
     AActor* Ropes = nullptr;
     AActor* Moving = nullptr;
     AActor* Pointer = nullptr;
+    AActor* Barricade = nullptr;
+    UDirectionalLightComponent* Sun[4]{};
+    UPointLightComponent* Lamps[8]{};
+    bool Night = false;
+    int Closed = -1;
     AActor* Tugboat = nullptr;
     AActor* Foam = nullptr;
     AActor* Launch = nullptr;
@@ -65,6 +72,7 @@ struct FPort
     bool Busy() const { return Progress < 1.0; }
     void Init(APlayerController* Player);
     void Rebuild(const Harbor::Shift& Game);
+    void SetNight(bool Enabled);
     void BeginTransfer(const Harbor::Shift& Game, Harbor::Move M);
     void Update(double Dt, double Angle, int Mark, double Aspect);
     void Cleanup();

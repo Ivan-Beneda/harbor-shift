@@ -8,6 +8,7 @@ import {
   cargo,
   quay,
   crane,
+  barrier,
   coast,
   tug,
   lights,
@@ -62,6 +63,18 @@ export class Harbour {
     sun.shadow.bias = -0.0002;
     sun.shadow.normalBias = 0.018;
     sun.shadow.radius = 1.8;
+    this.sun = sun;
+    this.hemisphere = hemisphere;
+    this.night = false;
+    this.gate = barrier();
+    this.gate.visible = false;
+    this.lamps = [-1, 0, 1].map(() => new T.PointLight(0xffdfad, 36, 8, 2));
+    this.beacon = new T.PointLight(0xffb858, 5, 4, 2);
+    this.beacon.position.set(8.42, 4.1, -10.09);
+    this.cabin = new T.PointLight(0xffca76, 2.2, 3.2, 2);
+    this.lanterns = new T.Group();
+    this.lanterns.add(...this.lamps, this.beacon, this.cabin);
+    this.lanterns.visible = false;
     this.ship = tug();
     this.ocean = water();
     this.pins = [lights(), lights(), lights()];
@@ -69,6 +82,8 @@ export class Harbour {
     this.scene.add(
       hemisphere,
       sun,
+      this.gate,
+      this.lanterns,
       coast(),
       this.ship,
       this.ocean,
@@ -124,6 +139,20 @@ export class Harbour {
     }
     this.scene.add(this.halo);
   }
+  service(night, closed) {
+    this.gate.visible = closed >= 0;
+    if (closed >= 0) this.gate.position.x = slot(closed, this.count);
+    if (this.night === night) return;
+    this.night = night;
+    this.lanterns.visible = night;
+    this.sun.color.setHex(night ? 0x94bbff : 0xfff0d7);
+    this.sun.intensity = night ? 0.85 : 2.38;
+    this.hemisphere.color.setHex(night ? 0x92b5ff : 0xfffaf1);
+    this.hemisphere.groundColor.setHex(night ? 0x5875c6 : 0xacc9d8);
+    this.hemisphere.intensity = night ? 0.81 : 1.96;
+    this.ocean.material.uniforms.night.value = Number(night);
+    this.renderer.shadowMap.needsUpdate = true;
+  }
   setBoard(stacks, deep) {
     const n = stacks.length;
     this.flight = null;
@@ -137,6 +166,9 @@ export class Harbour {
       this.scene.add(this.deck);
       this.ocean.material.uniforms.pierSpan.value = (n - 1) * 1.56 + 3.46;
       this.rig.truck.position.y = beamY(deep);
+      this.lamps.forEach((lamp, i) => {
+        lamp.position.set((i - 1) * (slot(n - 1, n) + 1.5) * 0.75, beamY(deep) - 0.84, 2.52);
+      });
     }
     for (const row of this.piles) for (const m of row) discard(this.scene, m);
     this.piles = stacks.map((col, i) =>
@@ -204,7 +236,7 @@ export class Harbour {
       const [left, top] = this.project(x, 0.13, 2.36);
       return {
         left,
-        top: top + Math.max(0, 27 - this.width * 0.036),
+        top: top + Math.max(0, 51 - this.width * 0.058),
         width: this.project(x + 2.55, 0, 0)[0] - this.project(x, 0, 0)[0],
       };
     });
@@ -297,6 +329,7 @@ export class Harbour {
       -1.44 + 0.046 * Math.sin(t * 2.888),
       -7.37 + 0.36 * Math.sin(t * 0.16 + 0.21)
     );
+    this.cabin.position.set(px - 0.26, this.ship.position.y + 1.78, this.ship.position.z + 0.87);
     this.ship.rotation.x = Math.sin(t * 1.83) * 0.034;
     this.ship.rotation.z = Math.sin(t * 1.12) * 0.015;
     this.ocean.material.uniforms.tug.value.set(px, this.ship.position.z);

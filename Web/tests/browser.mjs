@@ -48,6 +48,10 @@ async function withPage(options, run) {
 }
 test('manual transfer, undo, record, server verification, shared replay, shuffle', () =>
   withPage({}, async ({ p, el, enter, key, tap, job }) => {
+    // Do not touch the system clipboard during a headless browser check.
+    await p.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async () => {} }, configurable: true,
+    }));
     await enter();
     assert.equal(await el('#app').getAttribute('data-mode'), '3d');
     await key('1');
@@ -189,4 +193,96 @@ test('real-time animation completes and the 2D plan works without WebGL', () =>
     await el('[data-stack="2"]').click();
     await el('[data-stack="1"]').click();
     await el('[data-job=copy]').waitFor();
+  }));
+
+test('night closures, recoverable detours, parked layouts and demo return', () =>
+  withPage({}, async ({ p, el, enter, key, tap }) => {
+    await enter('?lang=en&shift=12&view=plan');
+    await key('h');
+    await key('Enter');
+    const before = await el('[data-bay]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+    await tap('watch');
+    assert.equal(new URL(p.url()).searchParams.get('night'), '1');
+    assert.equal(await el('#app').getAttribute('data-night'), 'true');
+    assert.equal(await el('#signals [aria-current]').textContent(), '2');
+    await key('2');
+    assert.match(await el('#guide').textContent(), /closed/);
+    await key('3');
+    await key('2');
+    assert.equal(await el('#count').textContent(), '0');
+    await key('5');
+    assert.equal(await el('#app').getAttribute('data-missed'), 'true');
+    assert.equal(await el('#hint').isDisabled(), true);
+    await key('Enter');
+    assert.equal(await el('#count').textContent(), '0');
+    await key('1');
+    await key('5');
+    assert.equal(await el('#signals [aria-current]').textContent(), '4');
+    await key('n');
+    assert.equal(new URL(p.url()).searchParams.has('night'), false);
+    assert.deepEqual(await el('[data-bay]').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label'))), before);
+    await key('n');
+    await key('ArrowLeft');
+    await key('ArrowRight');
+    assert.equal(await el('#count').textContent(), '1');
+    assert.equal(await el('#signals [aria-current]').textContent(), '4');
+    await key('d');
+    await el('[data-busy=true]').waitFor();
+    await key('d');
+    assert.equal(await el('#count').textContent(), '1');
+    await key('z');
+    assert.equal(await el('#count').textContent(), '0');
+  }));
+
+test('all night watches finish in budget without sending a day replay or storing a record', () =>
+  withPage({}, async ({ p, el, enter, key, job }) => {
+    let posted = 0;
+    p.on('request', (req) => { if (req.method() === 'POST') posted++; });
+    await enter('?lang=sk&night=1&view=plan');
+    let count = 0;
+    for (let i = 1; i <= 12; i++) {
+      const par = Number(await el('#par').textContent());
+      for (let step = 0; step < par; step++) {
+        const closed = Number(await el('#signals [aria-current]').textContent());
+        await key('h');
+        const from = await el('.target.from').getAttribute('data-bay');
+        const to = await el('.target.to').getAttribute('data-bay');
+        assert.ok(+from + 1 !== closed && +to + 1 !== closed);
+        await key('Enter');
+        count++;
+      }
+      await el('[data-solved=true]').waitFor();
+      assert.equal(await el('#count').textContent(), String(par));
+      assert.equal(await el('[data-job=copy]').count(), 0);
+      assert.equal(await p.evaluate((n) => localStorage.getItem('harbor.shift.' + n), i), null);
+      await job('advance');
+    }
+    assert.equal(count, 82);
+    assert.equal(posted, 0);
+  }));
+
+test('night signals, view tools and controls fit at mobile and desktop widths', () =>
+  withPage({}, async ({ p, enter, key }) => {
+    await enter('?lang=sk&night=1&shift=12');
+    for (let lang = 0; lang < 2; lang++) {
+      if (lang) await key('l');
+      for (const width of [320, 350, 375, 390, 426, 471, 535, 630, 631, 744, 891, 1001, 1440]) {
+        await p.setViewportSize({ width, height: width < 620 ? 755 : 960 });
+        await p.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+        const bad = await p.evaluate(() => {
+          const problems = [];
+          if (document.documentElement.scrollWidth > innerWidth + 1) problems.push('scroll');
+          for (const el of document.querySelectorAll('button:not([hidden]), #signals li')) {
+            if (el.closest('[hidden]')) continue;
+            const r = el.getBoundingClientRect();
+            if (r.left < -0.5 || r.right > innerWidth + 0.5 || el.clientWidth + 1 < el.scrollWidth)
+              problems.push(el.id || el.className || el.textContent);
+          }
+          const rect = (s) => document.querySelector(s).getBoundingClientRect();
+          if (rect('#camera').left < rect('#viewTools').right) problems.push('toolbar overlap');
+          return problems;
+        });
+        assert.deepEqual(bad, [], 'at width ' + width);
+      }
+    }
   }));

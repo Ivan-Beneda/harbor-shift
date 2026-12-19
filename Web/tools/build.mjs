@@ -1,14 +1,22 @@
 import { build } from 'esbuild';
 import { copyFile, readFile, mkdir, stat } from 'node:fs/promises';
 import assert from 'node:assert/strict';
-import { official, makeYard } from '../src/yard.js';
+import { official, makeYard, stacks } from '../src/yard.js';
 import { stages } from '../api/schedule.js';
+import { readWatches, nightHint } from '../src/watch.js';
 const game = makeYard(await readFile('core/yard.wasm'));
 assert.deepEqual(official(game), stages);
+const timetable = readWatches(await readFile('../Source/HarborShift/Watch.inc', 'utf8'), stages);
+for (const [i, watch] of timetable.entries()) {
+  game.openShift(i + 1, watch.variant);
+  assert.notDeepEqual(stacks(game), stages[i].start);
+  assert.ok(nightHint(game, watch.signals), 'Unsolvable night watch ' + (i + 1));
+}
 await mkdir('dist', { recursive: true });
 await build({
   entryPoints: ['src/main.js'],
   format: 'esm',
+  define: { HARBOR_WATCHES: JSON.stringify(timetable) },
   target: 'es2022',
   bundle: true,
   minify: true,
