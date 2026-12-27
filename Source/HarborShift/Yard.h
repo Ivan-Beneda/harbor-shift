@@ -58,6 +58,7 @@ struct Step
 {
     Move Next;
     int Distance;
+    int Id = -1; // Dense chart index in deterministic BFS order.
 };
 
 struct Chart
@@ -75,7 +76,7 @@ struct Chart
         Solution.clear();
         Layers.clear();
         Layers.push_back({Board.Goal()});
-        Solution.emplace(Board.Goal(), Step{Move{}, 0});
+        Solution.emplace(Board.Goal(), Step{Move{}, 0, 0});
         for (int D = 0; D < static_cast<int>(Layers.size()); ++D)
         {
             std::vector<Word> Further;
@@ -87,7 +88,7 @@ struct Chart
                     const Move M{I, J};
                     const Word Other = Board.Apply(State, M);
                     if (Other == State) continue;
-                    if (Solution.emplace(Other, Step{M.Inverse(), D + 1}).second)
+                    if (Solution.emplace(Other, Step{M.Inverse(), D + 1, static_cast<int>(Solution.size())}).second)
                         Further.push_back(Other);
                 }
             }
@@ -110,6 +111,8 @@ inline constexpr std::array<Stage, 12> Schedule{{
     {4,2,7,10}, {4,2,10,120}, {4,2,13,19}
 }};
 
+#include "Counterweight.inl"
+
 class Shift
 {
 public:
@@ -119,10 +122,14 @@ public:
     int Level = 0;
     int Par = 0;
     std::vector<Move> History;
+    Counterweight ChartWithWeight;
+    bool Balance = false;
+    int Notch = 0;
 
     void Load(int Index, unsigned Variation = 0)
     {
         if (Index < 0 || Index >= static_cast<int>(Schedule.size())) return;
+        Balance = false;
         Level = Index;
         const Stage S = Schedule[Index];
         Map.Prepare({S.Colors, S.Depth});
@@ -132,16 +139,51 @@ public:
         Start = Choices[(S.Seed + Variation * 2371u) % Choices.size()];
         Reset();
     }
+    void LoadBalance(int Index)
+    {
+        if (Index < 0 || Index >= static_cast<int>(Assignments.size())) return;
+        Level = Index;
+        Balance = true;
+        const auto& S = Schedule[Level];
+        Map.Prepare({S.Colors, S.Depth});
+        const auto& A = Assignments[Level];
+        ChartWithWeight.Prepare(Map, A.Target);
+        Start = Map.Layers[A.Layer][A.Position];
+        Reset();
+        Par = Hint().Distance;
+    }
     const Rules& Board() const { return Map.Board; }
-    Step Hint() const { return Map.Hint(State); }
-    bool Done() const { return State == Board().Goal(); }
+    Step Hint() const
+    {
+        const auto Plain = Map.Hint(State);
+        return Balance ? ChartWithWeight.Hint(Plain.Id, Notch) : Plain;
+    }
+    bool Sorted() const { return State == Board().Goal(); }
+    bool Done() const { return Sorted() && (!Balance || Notch == Assignments[Level].Target); }
+    int Preview(Move M) const { return Notch + (Balance ? Counterweight::Delta(Board(), State, M) : 0); }
+    // Read-only route preview. A legal lift returns the exact distance
+    // left afterwards. An invalid lift never spends a turn or touches undo.
+    int AfterLift(Move M) const
+    {
+        if (Done()) return -1;
+        const Word After = Board().Apply(State, M);
+        if (After == State) return -1;
+        const auto StepAfter = Map.Hint(After);
+        return Balance ? ChartWithWeight.Hint(StepAfter.Id, Preview(M)).Distance : StepAfter.Distance;
+    }
     int Turns() const { return static_cast<int>(History.size()); }
-    void Reset() { State = Start; History.clear(); }
+    void Reset()
+    {
+        State = Start;
+        History.clear();
+        Notch = Balance ? Assignments[Level].Initial : 0;
+    }
     bool Lift(Move M)
     {
         if (Done()) return false;
         const Word After = Board().Apply(State, M);
-        if (After == State) return false;
+        if (After == State || !Counterweight::Fits(Preview(M))) return false;
+        Notch = Preview(M);
         History.push_back(M);
         State = After;
         return true;
@@ -151,6 +193,7 @@ public:
         if (History.empty()) return {};
         const Move Return = History.back().Inverse();
         History.pop_back();
+        Notch = Preview(Return);
         State = Board().Apply(State, Return);
         return Return;
     }

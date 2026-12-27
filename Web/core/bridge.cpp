@@ -18,6 +18,23 @@ EMSCRIPTEN_KEEPALIVE int openShift(int level, unsigned variant) {
     return game.Par;
 }
 
+EMSCRIPTEN_KEEPALIVE int openBalance(int level) {
+    if (level < 1 || level > shifts()) return 0;
+    game.LoadBalance(level - 1);
+    loaded = true;
+    return game.Par;
+}
+EMSCRIPTEN_KEEPALIVE int balancePar(int level) {
+    return level >= 1 && level <= shifts() ? Harbor::Assignments[level - 1].Par : 0;
+}
+EMSCRIPTEN_KEEPALIVE int notch() { return game.Balance ? game.Notch : -1; }
+EMSCRIPTEN_KEEPALIVE int target() {
+    return game.Balance ? Harbor::Assignments[game.Level].Target : -1;
+}
+EMSCRIPTEN_KEEPALIVE int sorted() { return loaded && game.Sorted(); }
+EMSCRIPTEN_KEEPALIVE int afterLift(int from, int to) {
+    return loaded ? game.AfterLift({from, to}) : -1;
+}
 EMSCRIPTEN_KEEPALIVE int bays() { return loaded ? game.Board().Bays() : 0; }
 EMSCRIPTEN_KEEPALIVE int depth() { return game.Board().Depth; }
 EMSCRIPTEN_KEEPALIVE int par() { return game.Par; }

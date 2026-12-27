@@ -139,8 +139,152 @@ void CheckNight()
         << " closures and " << Traps << " recoverable detours.\n";
 }
 
+void CheckCounterweight()
+{
+    using namespace Harbor;
+    // The WebAssembly suite follows these same independently recorded routes.
+    constexpr std::string_view Trips[] = {
+        "3132",
+        "3213213231",
+        "132132132132",
+        "23413423124142",
+        "234234321341132142",
+        "4341242432321341132142",
+        "234234312323414242",
+        "432414321431314323431241",
+        "43141421212342123231341341234243",
+        "245251253235431421235252",
+        "34513543134134535415153121235252",
+        "354335431421142142124124321421321343145151"
+    };
+    Shift G;
+    Logbook Day;
+    Logbook Book;
+    Book.Balance = true;
+    Book.Start(G, 1);
+    const Word Original = G.Start;
+    assert(!Book.Lift(G, {0, 1}) && G.Notch == 5 && G.Turns() == 0); // Above the rail.
+    assert(Book.Lift(G, {2, 1}) && G.Notch == 4);
+    Book.ToggleDemo(G);
+    assert(Book.Lift(G, Book.Suggest(G)));
+    Book.SwitchTo(G, Day);
+    assert(!G.Balance && !Book.Balance && Day.Balance);
+    Book.SwitchTo(G, Day);
+    assert(G.Balance && G.Notch == 4 && G.Turns() == 1 && !Book.Demonstrating);
+    assert(G.Undo().Valid() && G.State == Original && G.Notch == 5);
+    int Reachable = 0, Transitions = 0, Limits = 0, Lifts = 0, Unreachable = 0;
+    for (int I = 0; I < Logbook::Count; ++I)
+    {
+        Book.Start(G, I);
+        const auto& A = Assignments[I];
+        assert(G.Par == A.Par && G.Map.Hint(G.Start).Distance == A.Layer);
+        assert(G.Notch == A.Initial && !G.Done() && G.Sorted() == (I == 2));
+        if (I % 3 == 0)
+        {
+            // Validate the Bellman conditions across the entire component.
+            // Every non-terminal row needs a descending edge. No legal edge
+            // may shorten its known distance by more than one.
+            const auto& B = G.Board();
+            for (const auto& [State, Advice] : G.Map.Solution)
+            for (int N = 0; N <= Counterweight::MaxNotch; ++N)
+            {
+                const auto From = G.ChartWithWeight.Hint(Advice.Id, N);
+                if (From.Distance < 0) { ++Unreachable; continue; }
+                ++Reachable;
+                bool Descends = false;
+                for (int X = 0; X < B.Bays(); ++X)
+                for (int Y = 0; Y < B.Bays(); ++Y)
+                {
+                    const Move M{X, Y};
+                    const Word Other = B.Apply(State, M);
+                    if (Other == State) continue;
+                    const int Then = N + (Y > X ? 1 : -1) * B.At(State, X, B.Height(State, X) - 1);
+                    const auto To = G.ChartWithWeight.Hint(G.Map.Hint(Other).Id, Then);
+                    if (Then < 0 || Then > 6) { assert(To.Distance < 0); ++Limits; continue; }
+                    ++Transitions;
+                    assert(Then + Counterweight::Delta(B, Other, M.Inverse()) == N);
+                    assert(To.Distance >= 0 && std::abs(From.Distance - To.Distance) <= 1);
+                    if (X == From.Next.From && Y == From.Next.To)
+                        Descends = To.Distance == From.Distance - 1;
+                }
+                if (State == B.Goal() && N == A.Target)
+                    assert(!From.Next.Valid() && From.Distance == 0);
+                else assert(Descends && From.Distance > 0);
+            }
+        }
+        while (!G.Done())
+        {
+            const Move M = Book.Suggest(G);
+            assert(M.From + '1' == Trips[I][2 * G.Turns()]);
+            assert(M.To + '1' == Trips[I][2 * G.Turns() + 1]);
+            assert(G.AfterLift(M) == G.Par - G.Turns() - 1);
+            const int Notch = G.Notch;
+            const Word Before = G.State;
+            assert(Book.Lift(G, M) && G.Notch != Notch);
+            assert(G.Undo().Valid() && G.Notch == Notch && G.State == Before);
+            assert(Book.Lift(G, M));
+            ++Lifts;
+        }
+        assert(G.Turns() == A.Par && G.Notch == A.Target && G.Sorted() && Book.Record(G));
+        assert(!Book.Lift(G, {0, G.Board().Colors}));
+        while (G.Turns()) assert(G.Undo().Valid());
+        assert(G.State == G.Start && G.Notch == A.Initial);
+        assert(Book.Lift(G, Book.Suggest(G)));
+        G.Reset();
+        assert(G.Notch == A.Initial && G.Turns() == 0);
+    }
+    assert(Book.Finished(true) == 12 && Day.Finished() == 0);
+    std::cout << "Counterweight verified " << Lifts << " lifts, " << Reachable
+        << " reachable pairs, " << Unreachable << " excluded, " << Transitions
+        << " directed lifts and " << Limits << " out-of-range candidates.\n";
+}
+
+void CheckProfile()
+{
+    using namespace Harbor;
+    Logbook A, B;
+    Shift G;
+    A.Start(G, 10, 95);
+    assert(A.Lift(G, A.Suggest(G)));
+    const Word Saved = G.State;
+    const auto Day = A.Snapshot(G, 10, true);
+    assert(Day.find("95/") == 0);
+    A.ToggleDemo(G);
+    assert(A.Lift(G,A.Suggest(G)));
+    assert(A.Snapshot(G, 10, true) == Day);
+    assert(B.Import(10, Day));
+    B.Restore(G, 10);
+    assert(B.Variation == 95 && G.State == Saved && G.Undo().Valid());
+    for (const char* Bad : {"1", "/", "65536/12", "0/123", "2/00", "0/11", "-1/23", "0/46"})
+        assert(!A.Import(10, Bad));
+    assert(!A.Import(-1, Day) && !B.Import(12, Day));
+    B.Night = true;
+    assert(!B.Import(10, Day));
+    assert(B.Import(11, "0/12")); // Closed destination.
+    B.Restore(G, 11);
+    assert(!G.Turns());
+    assert(B.Import(11, "0/35")); // A recoverable mistake.
+    B.Restore(G, 11);
+    assert(G.Turns() == 1 && !B.Suggest(G).Valid() && G.Undo().Valid());
+    B.Night = false;
+    B.Balance = true;
+    assert(B.Import(1, "0/12"));
+    B.Restore(G, 1);
+    assert(G.Notch == 5 && !G.Turns());
+    assert(B.Import(0, "0/3132"));
+    B.Restore(G, 0);
+    assert(G.Notch == 5 && !G.Turns() && !B.Record(G));
+    assert(B.Import(1, "0/3213"));
+    B.Restore(G, 1);
+    assert(G.Notch == 6 && G.Turns() == 2);
+    assert(G.Undo().Valid() && G.Notch == 4 && B.Snapshot(G, 1, true) == "0/32");
+    std::cout << "Local profiles verified legal routes, demo isolation, closure recovery and invalid input.\n";
+}
+
 int main()
 {
+    CheckProfile();
+    CheckCounterweight();
     CheckLogbook();
     CheckNight();
     using namespace Harbor;

@@ -1,4 +1,6 @@
 const paths = {
+  weight: 'M8 6a4 4 0 1 1 8 0M5 8h14l3 13H2L5 8zM8 14h8m-4-3v6',
+  ledger: 'M4 2h16v20H4zM2 7h4M2 12h4M2 17h4M10 7h6M10 12h6M10 17h6',
   moon: 'M20.9 13A9 9 0 0 1 11 3a9 9 0 1 0 9.9 10ZM17 2v6m-3-3h6',
   sun: 'M7 12a5 5 0 1 0 10 0 5 5 0 0 0-10 0ZM12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2',
   left: 'M14 5l-7 7 7 7',
@@ -49,6 +51,35 @@ export function audio() {
       } catch {
         return false;
       }
+    },
+    crane(durationMs) {
+      if (!enabled) return;
+      // The brake, gear and impact each follow the current lift duration.
+      // No audio files, microphone access or music playback are involved.
+      const duration = Math.max(.19, durationMs / 1000);
+      const rate = context.sampleRate;
+      const buffer = context.createBuffer(1, Math.ceil(rate * (duration + .13)), rate);
+      const samples = buffer.getChannelData(0);
+      let air = 0;
+      for (let i=0; i<samples.length; ++i) {
+        const sec = i / rate, f = sec / duration;
+        const hiss = 2 * Math.random() - 1;
+        air += .2 * (hiss - air);
+        const drive = f > 1 || durationMs === 0 ? 0 : .055 * Math.sin(Math.PI * f) *
+          (Math.sin(570 * sec - 6 * Math.sin(6.28 * f)) + air +
+           .4 * Math.sin(1810 * sec - 2 * Math.sin(12.56 * f)));
+        const impact = (at, freq) => {
+          const time = sec - duration * at;
+          if (time < 0) return 0;
+          return .115 * (hiss + Math.sin(freq * time)) * Math.exp(-34 * time) +
+            .097 * Math.sin(530 * time) * Math.exp(-20 * time);
+        };
+        samples[i] = drive + impact(.24, 1670) + impact(.85, 920);
+      }
+      const effect = context.createBufferSource();
+      effect.buffer = buffer;
+      effect.connect(context.destination);
+      effect.start();
     },
     play(notes) {
       if (!enabled) return;

@@ -1,10 +1,12 @@
 # Reading the night watch
 
+**Update for 1.3.0, 27 December 2026.** The rules below still apply. The session-only log and Windows-only text switch described in the original 1.2 notes have changed. Both builds now save unfinished watches, night results and preferences locally where storage is available. Both support **T** for larger labels. Only standard day routes can be sent for browser verification and only on request. [See the current controls](../README.md#windows-controls).
+
 [Try watch 8](https://ivan-beneda.vezen.chatgpt.site/play/harbor-shift/?lang=en&night=1&shift=8). Four is closed for the first lift. Moving from bay 2 to bay 1 looks promising because it cuts the shortest distance by one. It leaves no path through the remaining closures. Press **Z** to wind back the lift, then **H** to see a better start, **1 → 3**. The first three closures are **4, 3, 4**. You have eight lifts.
 
 ![An illuminated quay in the Windows build](night-watch.webp)
 
-## What changes at sea level
+## What changed at sea level in 1.2
 
 * A shift has one closure per lift. A closed bay cannot be a source or a destination. Time advances with a completed move. Waiting does nothing. Undo restores the previous closure.
 * The [twelve timetables](../Source/HarborShift/Watch.inc) are visible in full. Nothing is reshuffled during a night watch. A risky lift is still legal when it uses two open bays, even if it makes the remaining puzzle impossible.

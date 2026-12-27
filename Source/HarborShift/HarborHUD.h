@@ -6,13 +6,13 @@
 #include "Port.h"
 #include "HarborHUD.generated.h"
 
-enum class EHarborSheet { Play, Break, Logbook };
+enum class EHarborSheet { Play, Break, Logbook, Planner };
 enum class EHarborGlyph
 {
     None, Crane, Undo, Restart, Chart, Play, Stop, Sound, Muted,
-    Left, Right, Down, Check, Close, Centre, OrbitLeft, OrbitRight, Lamp, Menu, Pause, Medal, Moon, Sun
+    Left, Right, Down, Check, Close, Centre, OrbitLeft, OrbitRight, Lamp, Menu, Pause, Medal, Moon, Sun, Weight, Ledger
 };
-enum class EHarborCue { Select, Tip, Reject, Catch, Place, Clear };
+enum class EHarborCue { Select, Tip, Reject, Catch, Place, Clear, Drive };
 
 UCLASS()
 class HARBORSHIFT_API AHarborHUD final : public AHUD
@@ -34,6 +34,7 @@ private:
     Harbor::Shift Game;
     Harbor::Logbook Book;
     Harbor::Logbook OtherBook;
+    Harbor::Logbook BalanceBook;
     Harbor::Move NextMove;
     Harbor::Move Advice;
     EHarborSheet Sheet = EHarborSheet::Play;
@@ -52,6 +53,11 @@ private:
     bool Hover = false;
     bool FromBreak = false;
     bool Validation = false;
+    bool ProfileReady = false;
+    double SaveWait = -1.;
+    void ReadProfile(int& First, int& Service);
+    void SaveProfile();
+    void Changed() { if (ProfileReady) SaveWait = .2; }
     float Scale = 1;
     float Wide = 1600;
     float High = 900;
@@ -80,17 +86,28 @@ private:
     void Notice(FString Line);
     void Cue(EHarborCue Kind);
     void VerifyFrame();
+    void BalanceCheck();
 #if !UE_BUILD_SHIPPING
     Harbor::Word CheckState = 0;
     Harbor::Move CheckMove;
     double CheckTide = 0;
     void BoardCheck();
     void WatchCheck();
+    void BalanceFilm();
+    void ProfileCheck(bool Reading);
+    TArray<int16> FilmAudio;
     void Showcase();
 #endif
     bool Free() const;
     bool Missed() const;
-    void ChangeService();
+    void ChangeService(bool Weight = false);
+    void Gauge();
+    void Planner();
+    void OpenPlanner();
+    void Compare(int Index);
+    TArray<Harbor::Move> CandidateMoves;
+    FString BalanceTip() const;
+    FString BalanceName(int Index) const;
     void UpdateService();
     void Timetable();
     bool Playing() const;
@@ -98,6 +115,17 @@ private:
 
     void Interface();
     void Header();
+    void Bolt(float X,float Y);
+    void StripesTape(float X,float Y,float W,float H,uint32 Ink,uint32 Base);
+    void Chassis(float X,float Y,float W,float H,uint32 Face,bool Screws=false);
+    void Led(int Value,float X,float Y,float Height,int Digits,uint32 RGB);
+    void Logotype(float X,float Y);
+    void Signal(float X,float Y,uint32 RGB);
+    void Manual(float X,float Y,float W,float H);
+    void Readout(float X,float Y,float W,float H);
+    float LampHeat = 0;
+    float RailNudge = 0;
+    double ArrivalTime = 0;
     void Footer();
     void MarkBays();
     void Plan();

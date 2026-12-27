@@ -19,10 +19,43 @@ const column = new T.CylinderGeometry(0.5, 0.5, 1, 12);
 const taper = new T.CylinderGeometry(0.36, 0.5, 1, 12);
 const conic = new T.ConeGeometry(0.5, 1, 10);
 const rock = new T.DodecahedronGeometry(0.5, 0);
+// One tiny pair of local UV maps for the rig and all its freight. Mipmaps
+// soften very small scuffs instead of sparkling when the camera rotates.
+function enamel() {
+  const size = 128, roll = random(7139);
+  const color = new Uint8Array(size * size * 4);
+  const response = new Uint8Array(color.length);
+  const stains = Array.from({length:size}, () => roll());
+  for (let y=0; y<size; ++y) {
+    for (let x=0; x<size; ++x) {
+      const k = (y*size+x)*4;
+      const seam = Math.min(x,y,size-1-x,size-1-y);
+      const runoff = (1 - y/size) * stains[x];
+      const scuffed = roll() < (seam < 3 ? .31 : .022);
+      const cut = Math.sin(.33*x + .84*y) + Math.cos(x*.17-y*.054);
+      const steel = scuffed && cut > .15;
+      const value = 246 - 20*roll() - 34*runoff + cut * 4;
+      const base = steel ? 119 : scuffed ? 176 : value;
+      color.set([base, scuffed ? base*.63 : base, scuffed ? base*.45 : base, 255], k);
+      response.set([128, steel ? 65 : scuffed ? 228 : 146 + roll()*56, 128,255], k);
+    }
+  }
+  const map = (bytes) => {
+    const texture = new T.DataTexture(bytes,size,size,T.RGBAFormat);
+    texture.generateMipmaps = true;
+    texture.magFilter = T.LinearFilter;
+    texture.minFilter = T.LinearMipmapLinearFilter;
+    texture.needsUpdate = true;
+    return texture;
+  };
+  return { map:map(color), roughnessMap:map(response) };
+}
+const worn = enamel();
 const surfaces = new T.MeshStandardMaterial({
-  roughness: 0.83,
-  metalness: 0.024,
-  flatShading: true,
+  ...worn, roughness:0.87, metalness:0.018, flatShading:true,
+});
+const steel = new T.MeshStandardMaterial({
+  ...worn, roughness:0.51, metalness:0.79,
 });
 const tint = (v, f) => new T.Color(v).multiplyScalar(f);
 const pick = (i, arr) => arr[i % arr.length];
@@ -30,6 +63,7 @@ const pick = (i, arr) => arr[i % arr.length];
 // Millimetre-scale raised pieces are modelled on both sides of the container.
 class Kit {
   groups = new Map();
+  bare = new Map();
   part(g, c, x, y, z, w, h, d, az = 0, ay = 0, ax = 0) {
     const row = {
       matrix: new T.Matrix4().compose(
@@ -39,8 +73,9 @@ class Kit {
       ),
       color: new T.Color(c),
     };
-    if (!this.groups.has(g)) this.groups.set(g, []);
-    this.groups.get(g).push(row);
+    const batches = c === metal ? this.bare : this.groups;
+    if (!batches.has(g)) batches.set(g, []);
+    batches.get(g).push(row);
   }
   box(...args) {
     this.part(unitBox, ...args);
@@ -60,8 +95,8 @@ class Kit {
   }
   join(shadows = true) {
     const parts = new T.Group();
-    for (const [shape, rows] of this.groups) {
-      const result = new T.InstancedMesh(shape, surfaces, rows.length);
+    for (const batches of [this.groups, this.bare]) for (const [shape, rows] of batches) {
+      const result = new T.InstancedMesh(shape, batches === this.bare ? steel : surfaces, rows.length);
       rows.forEach(({ matrix, color }, i) => {
         result.setMatrixAt(i, matrix);
         result.setColorAt(i, color);
@@ -99,6 +134,12 @@ export function cargo(id) {
     b.box(light, -0.868, 0.242, sign * 0.814, 0.29, 0.135, 0.036);
     b.box(ink, -0.868, 0.247, sign * 0.834, 0.184, 0.037, 0.018);
     b.box(yellow, 0.928, -0.32, sign * 0.814, 0.155, 0.14, 0.024);
+    for (let i=0; i<4; ++i)
+      b.box(light, .84, .34 - i*.055, sign*.812, .27 - (i%2)*.07, .021, .021);
+    for (const end of [-1,1]) {
+      b.box(ink, end*1.14, .44, sign*.818, .092, .041, .023);
+      b.box(0x743c26, end*.79, -.493, sign*.818, .32, .024, .012);
+    }
     b.box(ink, sign * 1.22, 0, 0, 0.055, 1.02, 1.44);
     for (const s of [-1, 1]) {
       b.box(hue, sign * 1.26, 0, s * 0.369, 0.07, 0.987, 0.704);
@@ -130,7 +171,9 @@ function rails(b, half) {
     }
   }
 }
-function gantry(b, half, top) {
+function gantry(b, half, top, dawn) {
+  const yellow = dawn ? 0xf05a3d : 0xffb526;
+  const trim = dawn ? 0xff956b : 0xffda69;
   for (const s of [-1, 1]) {
     const x = s * (half - 0.91);
     b.box(ink, x, 0.33, 0, 0.73, 0.45, 4.48);
@@ -154,6 +197,10 @@ function gantry(b, half, top) {
     }
     b.box(yellow, x, top + 0.25, 0, 0.72, 0.68, 2.096);
     b.box(ink, x, top + 0.65, 0, 0.725, 0.123, 2.114);
+    for (let j=0; j<12; ++j)
+      b.box(metal,x,1.08+j*(top-1.42)/11,0,.62,.034,.045);
+    for (const side of [-1,1])
+      b.box(ink,x+side*.27,top*.53,0,.053,top-.99,.052);
     b.box(ink, x, top + 0.77, 0.49, 0.18, 0.24, 0.18);
     b.round(0xff3527, x, top + 0.942, 0.49, 0.178, 0.14);
     b.box(yellow, x, top * 0.56, 0, 0.178, 0.263, 2.26);
@@ -164,6 +211,9 @@ function gantry(b, half, top) {
       b.box(yellow, x, y - 0.45, 1.16, 1.635, 0.35, 1.36);
       b.box(0x568395, x, y + 0.087, 1.804, 1.293, 0.529, 0.045);
       for (let k = -1; k <= 1; k++) b.box(ink, x + k * 0.628, y + 0.079, 1.85, 0.052, 0.65, 0.062);
+      b.rod(ink,[x-.56,y-.17,1.875],[x-.29,y+.15,1.88],.047);
+      b.rod(metal,[x-.44,y+.08,1.887],[x-.19,y+.18,1.89],.024);
+      for (let i=0;i<5;++i) b.box(ink,x+.21+i*.052,y-.46,1.849,.026,.13,.025);
       b.box(glass, x + 0.77, y + 0.057, 1.155, 0.054, 0.525, 0.92);
       b.box(ink, x, y - 0.75, 1.34, 2.063, 0.16, 1.77);
       for (let k = 0; k < 8; k++)
@@ -177,9 +227,17 @@ function gantry(b, half, top) {
   b.box(ink, 0, top + 0.721, -0.29, length, 0.204, 0.174);
   b.box(metal, 0, top + 0.859, -0.29, length, 0.072, 0.149);
   const count = Math.floor(length / 0.71);
+  b.box(yellow,0,top+.87,.51,length,.043,.045);
+  for (let i=0; i<count; ++i) {
+    const x=(i-(count-1)/2)*.71;
+    b.box(yellow,x,top+.74,.51,.034,.3,.04);
+    b.box(ink,x,top+.31,.607,.07,.45,.049);
+    b.box(metal,x,top+.42,.64,.04,.05,.02);
+    b.box(metal,x,top+.15,.64,.04,.05,.02);
+  }
   for (let i = 0; i < count; i++)
     b.box(
-      0xc97c28,
+      dawn ? 0xdb442e : 0xc97c28,
       (i - (count - 1) / 2) * 0.71,
       top + 0.33,
       0.568,
@@ -194,7 +252,7 @@ function gantry(b, half, top) {
     b.box(light, (-1 + i) * length * 0.3, top - 0.045, 0.417, 0.33, 0.105, 0.255);
 }
 
-export function quay(n, d) {
+export function quay(n, d, dawn = false) {
   const half = (n - 1) * space * 0.5 + 3.46;
   const b = new Kit();
   b.box(0x5b747b, 0, -0.925, 0, half * 2, 1.6, 6.17);
@@ -220,8 +278,95 @@ export function quay(n, d) {
       else b.box(light, x, 0.13, s * 2.348, 0.569, 0.035, 0.077);
     }
   }
-  gantry(b, half, beamY(d));
+  gantry(b, half, beamY(d), dawn);
   return b.join();
+}
+
+// The forward-facing winch is made of independent rigid groups. The wire
+// changes length as the coloured block moves between seven physical stops.
+export function winch(n, depth) {
+  const frame = new Kit(), wheel = new Kit(), cable = new Kit(), mass = new Kit(), flag = new Kit();
+  const top = beamY(depth), brass = 0xffab2e, navy = 0x182338;
+  const at = (notch) => 0.81 + ((top - 2.04) * notch) / 6;
+  frame.box(navy, 0, top / 2, 0, 1.49, top - 0.57, 0.36);
+  frame.box(ink, 0, top / 2, 0.19, 1.28, top - 0.88, 0.06);
+  frame.box(navy, 0, 0.29, 0, 1.65, 0.34, 1);
+  frame.box(brass, 0, 0.52, 0, 1.67, 0.11, 1);
+  for (const sign of [-1, 1]) {
+    frame.box(brass, sign * 0.7, top / 2, 0.21, 0.095, top - 0.69, 0.15);
+    frame.box(metal, -0.2 + sign * 0.32, top / 2, 0.26, 0.05, top - 1.21, 0.06);
+    frame.rod(navy, [sign * 0.5, top - 0.51, 0], [sign * 0.4, top + 0.26, -1.88], 0.235);
+  }
+  for (let i = 0; i <= 6; i++)
+    frame.box(light, 0.42, at(i), 0.255, i % 3 ? 0.28 : 0.41, 0.064, 0.09);
+  wheel.round(navy, 0, 0, 0, 1.34, 0.43, Math.PI / 2);
+  wheel.round(brass, 0, 0, 0.22, 1.23, 0.23, Math.PI / 2);
+  wheel.round(0x9c4330, 0, 0, 0.34, 0.94, 0.09, Math.PI / 2);
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6, c = Math.cos(a), s = Math.sin(a);
+    wheel.box(brass, c * 0.65, s * 0.65, 0.19, 0.16, 0.14, 0.3, a);
+    if (!(i % 2)) wheel.rod(brass, [0, 0, 0.39], [0.51 * c, 0.51 * s, 0.39], 0.108);
+    wheel.round(light, 0.54 * c, 0.54 * s, 0.34, 0.064, 0.055, Math.PI / 2);
+  }
+  wheel.round(navy, 0, 0, 0.41, 0.39, 0.19, Math.PI / 2);
+  wheel.round(light, 0, 0, 0.55, 0.19, 0.09, Math.PI / 2);
+  mass.box(navy, 0, 0, 0, 0.95, 0.47, 0.58);
+  mass.box(brass, 0, 0, 0.03, 1.01, 0.304, 0.62);
+  for (let i = -1; i <= 1; i++)
+    mass.box(navy, i * 0.266, 0, 0.347, 0.115, 0.313, 0.028, 0.48);
+  for (const s of [-1, 1]) {
+    mass.rod(light, [0.25 * s, 0.25, 0], [0, 0.41, 0], 0.063);
+    cable.box(s > 0 ? metal : navy, s * 0.038, 0.5, 0, 0.047, 1, 0.054);
+  }
+  flag.box(navy, 0, 0, 0, 0.49, 0.41, 0.23);
+  flag.box(0x68f5db, 0, 0, 0.15, 0.42, 0.33, 0.09);
+  flag.rod(navy, [-0.08, 0, 0.2], [0, -0.07, 0.2], 0.045);
+  flag.rod(navy, [0, -0.07, 0.2], [0.119, 0.091, 0.2], 0.045);
+  const root = new T.Group(), gear = wheel.join(), block = mass.join(),
+    wire = cable.join(), goal = flag.join();
+  gear.position.set(0.13, top - 0.36, 0.51);
+  root.add(frame.join(), gear, block, wire, goal);
+  root.position.set(slot(n - 1, n) + 2.56, 0, 2.27);
+  return {
+    root,
+    set(notch, target) {
+      const y = at(notch);
+      block.position.set(-0.25, y, 0.62);
+      gear.rotation.z = -y / 0.615;
+      wire.position.set(-0.25, y + 0.34, 0.59);
+      wire.scale.y = top - 0.7 - y;
+      goal.position.set(0.67, at(target), 0.38);
+    },
+  };
+}
+
+export function gulls() {
+  const root = new T.Group(), pairs = [];
+  for (let i = 0; i < 3; i++) {
+    const bird = new T.Group();
+    bird.position.set(1.33 * i, 0.16 * i, -i);
+    for (const s of [-1, 1]) {
+      const wing = new Kit();
+      wing.rod(light, [0,0,0], [-0.04,0.12,s*0.32], 0.078);
+      wing.rod(light, [-0.04,0.12,s*0.32], [-0.16,0.04,s*0.59], 0.063);
+      wing.rod(ink, [-0.16,0.04,s*0.59], [-0.24,-0.02,s*0.7], 0.04);
+      if (s > 0) {
+        wing.box(light, 0,0,0,0.39,0.105,0.096);
+        wing.box(yellow,0.208,0,0,0.087,0.049,0.048);
+      }
+      const part = wing.join(false);
+      pairs.push({part, i, s});
+      bird.add(part);
+    }
+    root.add(bird);
+  }
+  return {
+    root,
+    fly(t) {
+      root.position.set(((t*0.89+14)%40)-20, 0.51+0.29*Math.sin(t*0.57), -7.5+0.58*Math.sin(t*0.34));
+      for (const {part, i, s} of pairs) part.rotation.x = s*Math.sin(t*4.2 + i*1.7)*0.27;
+    },
+  };
 }
 
 export function barrier() {
@@ -419,6 +564,7 @@ export function water() {
         tug: { value: new T.Vector2() },
         pierSpan: { value: 7 },
         night: { value: 0 },
+        dawn: { value: 0 },
       },
       vertexShader: `varying vec2 world;
  void main(){vec4 p=modelMatrix*vec4(position,1.0);world=p.xz;gl_Position=projectionMatrix*viewMatrix*p;}`,
@@ -426,6 +572,7 @@ export function water() {
  uniform float time;
  uniform float pierSpan;
  uniform float night;
+ uniform float dawn;
  uniform vec2 tug;
  float hash(vec2 p){return fract(sin(dot(mod(p,91.),vec2(71.37,63.15)))*3584.15);}
  float line(float d,float size){return 1.-smoothstep(size,size+0.022,abs(d));}
@@ -434,8 +581,8 @@ export function water() {
    float t=time;
    float surf=sin(p.x*.62+sin(p.y*.59+.45*t)+t*.39)+cos(p.y*1.3+.36*t);
    float glint=sin(.4*p.x+4.4*p.y+.4*surf+1.1*t);
-   vec3 deep=mix(vec3(.008,.193,.231),vec3(.004,.012,.055),night);
-   vec3 shallow=mix(vec3(.015,.477,.457),vec3(.013,.083,.167),night);
+   vec3 deep=mix(vec3(.012,.065,.103),vec3(.004,.012,.055),night);
+   vec3 shallow=mix(vec3(.018,.256,.242),vec3(.013,.083,.167),night);
    vec3 c=mix(deep,shallow,clamp(.7+.07*surf+.045*glint+.024*p.y,0.,1.));
    vec2 uv=vec2(p.x*.62+.55*t,p.y*5.7+.24*sin(.61*p.x+t));
    uv.x+=hash(vec2(floor(uv.y),3.))*13.;
@@ -445,6 +592,14 @@ export function water() {
    float flicker=.55+.45*sin(t*1.45+13.*chance+glint*.28);
    float flecks=line(r.y,.062+.075*chance)*(1.-smoothstep(.067,.119+flicker*.279,abs(r.x)));
    c+=mix(vec3(.54,.784,.814),vec3(.07,.33,.79),night)*flecks*(chance>.79?flicker:.0);
+   if(dawn>.5){
+     // Warm broken reflections stretch away from the rising sun.
+     float stripe=exp(-abs(p.x+pierSpan+1.6-.41*surf-.31*glint)*.53);
+     float sunstrip=smoothstep(.35,1.,glint*.52+surf*.25+.26);
+     c=mix(vec3(.021,.057,.091),vec3(.087,.132,.149),clamp(.5+.18*surf+.026*p.y,0.,1.));
+     c+=vec3(.85,.297,.12)*stripe*(.32+.34*sunstrip+.148*flicker+.61*flecks);
+     c+=vec3(.91,.42,.26)*flecks*(chance>.68?flicker:.0);
+   }
    if(night>.5){
      // Broken amber streaks below the tug, lantern and pier lights.
      vec2 a=p-tug;

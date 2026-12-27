@@ -5,8 +5,10 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "UnrealClient.h"
-#if !UE_BUILD_SHIPPING
 #include "InputKeyEventArgs.h"
+#if !UE_BUILD_SHIPPING
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #endif
 
 void AHarborHUD::VerifyFrame()
@@ -15,7 +17,7 @@ void AHarborHUD::VerifyFrame()
     ++Frames;
     if (TestAll)
     {
-        if (Port.BoatTriangles!=5548 || !Port.Sea || Port.Waves.Num()<5000)
+        if (Port.BoatTriangles!=5548 || !Port.Sea || Port.Waves.Num()<5000 || !Port.Surface || !Port.Haze)
         {
             FPlatformMisc::RequestExitWithStatus(false, 14);
             return;
@@ -30,14 +32,23 @@ void AHarborHUD::VerifyFrame()
         if (Frames==1) Ready(0);
         if (!Port.Busy())
         {
-            if (Book.Night != Port.Night || Port.Closed != Book.Blocked(Game) || Missed())
+            if (Book.Night != Port.Night || Port.Closed != Book.Blocked(Game) || Missed() ||
+                Book.Balance != Game.Balance || Port.Balance != Game.Balance || Book.Minimum(Game.Level) != Game.Par)
             {
                 FPlatformMisc::RequestExitWithStatus(false,15);
                 return;
             }
+            if (Game.Balance && (!IsValid(Port.Weight) || !IsValid(Port.Pulley) || !IsValid(Port.Chain) ||
+                !IsValid(Port.GoalFlag) || Port.Notch != Game.Notch ||
+                !FMath::IsNearlyEqual(Port.Weight->GetActorLocation().Z,Port.WeightZ(Game.Notch),.01) ||
+                !FMath::IsNearlyEqual(Port.GoalFlag->GetActorLocation().Z,Port.WeightZ(Harbor::Assignments[Game.Level].Target),.01)))
+            {
+                FPlatformMisc::RequestExitWithStatus(false,16);
+                return;
+            }
             if (Plates && !Game.Turns() && Autowait>0. && Autowait<=.18)
                 FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Plate%s%02d.png"),
-                    Book.Night ? TEXT("Night") : TEXT("Day"),Game.Level+1),true,false);
+                    Book.Balance ? TEXT("Weight") : Book.Night ? TEXT("Night") : TEXT("Day"),Game.Level+1),true,false);
             int Expected = 1; // The first actor is the dock.
             for (int I=0; I<Game.Board().Bays(); ++I)
             for (int H=0; H<Game.Board().Height(Game.State,I); ++H)
@@ -55,15 +66,21 @@ void AHarborHUD::VerifyFrame()
                 if (Game.Turns()!=Game.Par) { FPlatformMisc::RequestExitWithStatus(false, 12); return; }
                 if (Game.Level==Harbor::Logbook::Count-1)
                 {
-                    if (!Book.Night)
+                    if (!Book.Night && !Book.Balance)
                     {
                         UE_LOG(LogTemp,Display,TEXT("All 12 harbor shifts checked in game"));
                         ChangeService();
                         Ready(0);
                     }
-                    else
+                    else if (Book.Night)
                     {
                         UE_LOG(LogTemp,Display,TEXT("All 12 night watches checked in game"));
+                        ChangeService(true);
+                        Ready(0);
+                    }
+                    else
+                    {
+                        UE_LOG(LogTemp,Display,TEXT("All 12 counterweights checked in game"));
                         FPlatformMisc::RequestExit(false);
                     }
                 }
@@ -72,6 +89,7 @@ void AHarborHUD::VerifyFrame()
         }
         if (Frames>5200) FPlatformMisc::RequestExitWithStatus(false, 13);
     }
+    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborBalanceQA"))) BalanceCheck();
 #if !UE_BUILD_SHIPPING
     else if (FParse::Param(FCommandLine::Get(),TEXT("HarborKeys")))
     {
@@ -90,6 +108,9 @@ void AHarborHUD::VerifyFrame()
             FPlatformMisc::RequestExitWithStatus(false,Works?0:21);
         }
     }
+    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborProfileRead"))) ProfileCheck(true);
+    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborProfileWrite"))) ProfileCheck(false);
+    else if (FParse::Param(FCommandLine::Get(),TEXT("HarborBalanceFilm"))) BalanceFilm();
     else if (FParse::Param(FCommandLine::Get(),TEXT("HarborShowcase"))) Showcase();
     else if (FParse::Param(FCommandLine::Get(),TEXT("HarborBoard"))) BoardCheck();
     else if (FParse::Param(FCommandLine::Get(),TEXT("HarborWatch"))) WatchCheck();
@@ -161,6 +182,207 @@ void AHarborHUD::Showcase()
             Game.Hint().Distance==Game.Par-2 && !Diagram && !Port.Busy();
         UE_LOG(LogTemp,Display,TEXT("Harbor showcase verified %d"),Valid?1:0);
         FPlatformMisc::RequestExitWithStatus(false,Valid?0:47);
+    }
+}
+
+// Explicit, isolated two-process save test. Never use a default user profile.
+void AHarborHUD::ProfileCheck(bool Reading)
+{
+    if (Frames!=12) return;
+    FString Sandbox;
+    if (!FParse::Value(FCommandLine::Get(),TEXT("UserDir="),Sandbox) || Sandbox.IsEmpty() ||
+        !FPaths::IsUnderDirectory(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()),FPaths::ConvertRelativePathToFull(Sandbox)))
+    {
+        UE_LOG(LogTemp,Error,TEXT("An isolated -UserDir is required for the profile test."));
+        FPlatformMisc::RequestExitWithStatus(false,60);
+        return;
+    }
+    bool Valid=true;
+    if (!Reading)
+    {
+        Slovak = LargePrint = Diagram = Port.Reduced = true;
+        Sound = false;
+        Book.Lift(Game,Book.Suggest(Game));
+        Book.Record(Game);
+        Load(1);
+        Book.Lift(Game,Book.Suggest(Game));
+        ChangeService();
+        Book.Lift(Game,Book.Suggest(Game));
+        ChangeService(true);
+        Load(0);
+        while (!Game.Done()) Book.Lift(Game,Book.Suggest(Game));
+        Book.Record(Game);
+        Load(1);
+        Book.Lift(Game,Book.Suggest(Game));
+        Book.ToggleDemo(Game);
+        ProfileReady=true;
+        SaveProfile();
+        ProfileReady=false;
+    }
+    else
+    {
+        int First = 1, Service = 0;
+        ReadProfile(First, Service);
+        Valid = First==2 && Service==2 && Slovak && LargePrint && Diagram && Port.Reduced && !Sound;
+        Valid &= Book.Best[0]==1 && BalanceBook.Best[0]==2 && !OtherBook.Best[0];
+        Book.Restore(Game,1);
+        Valid &= Game.Turns()==1 && Game.Undo().Valid();
+        OtherBook.Restore(Game,1);
+        Valid &= Game.Turns()==1 && Game.Undo().Valid();
+        BalanceBook.Restore(Game,1);
+        Valid &= Game.Turns()==1 && Game.Notch==4 && Game.Undo().Valid() && Game.Notch==5;
+    }
+    UE_LOG(LogTemp,Display,TEXT("Harbor offline profile %s verified %d"),Reading?TEXT("read"):TEXT("write"),Valid?1:0);
+    FPlatformMisc::RequestExitWithStatus(false,Valid?0:61);
+}
+
+#endif
+
+// Also exercise the actual packaged controls. This explicit test switch
+// uses an isolated state and does not read or write player progress.
+void AHarborHUD::BalanceCheck()
+{
+    const auto Tap = [this](int At, const FKey& Key)
+    {
+        if (Frames!=At && Frames!=At+2) return;
+        const bool Down = Frames==At;
+        PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(Key,Down?IE_Pressed:IE_Released,Down?1.f:0.f));
+    };
+    const auto Shot = [this](int At, const TCHAR* File)
+    {
+        if (Frames==At) FScreenshotRequest::RequestScreenshot(File,true,false);
+    };
+    const auto Expect = [this](int At, bool Condition)
+    {
+        if (Frames==At && !Condition)
+        {
+            UE_LOG(LogTemp,Error,TEXT("Counterweight check failed at %d"),At);
+            FPlatformMisc::RequestExitWithStatus(false,54);
+        }
+    };
+    if (Frames==1) { Load(1); Port.Reduced=true; }
+    Tap(14,EKeys::B);
+    Expect(29,Book.Balance && Game.Notch==5 && Game.Par==5);
+    Tap(33,EKeys::One);
+    Tap(39,EKeys::Two);
+    Expect(44,Game.Turns()==0 && Game.Notch==5 && Flash>0 && Source==0);
+    Shot(49,TEXT("RailLimit.png"));
+    Tap(55,EKeys::One);
+    Tap(65,EKeys::Three);
+    Tap(70,EKeys::Two);
+    Expect(74,Game.Turns()==1 && Game.Notch==4);
+    Tap(77,EKeys::F);
+    Expect(80,Sheet==EHarborSheet::Planner && !CandidateMoves.IsEmpty());
+    Shot(84,TEXT("Compare.png"));
+    Tap(88,EKeys::Right);
+    Tap(95,EKeys::Enter);
+    Expect(101,Playing() && Advice.Valid() && Game.Turns()==1 && Source==Advice.From);
+    Tap(107,EKeys::Enter);
+    Expect(113,Game.Turns()==2);
+    Tap(115,EKeys::Z);
+    Expect(120,Game.Turns()==1 && Game.Notch==4);
+    Tap(124,EKeys::D);
+    Tap(153,EKeys::D);
+    Expect(158,!Book.Demonstrating && Game.Notch==4 && Game.Turns()==1);
+    Tap(165,EKeys::N);
+    Expect(171,!Book.Balance && Book.Night && Game.Turns()==0);
+    Tap(174,EKeys::B);
+    Expect(180,Book.Balance && Game.Notch==4 && Game.Turns()==1);
+    Tap(183,EKeys::Tab);
+    Shot(189,TEXT("WeightLog.png"));
+    Tap(193,EKeys::Right);
+    Tap(199,EKeys::Enter);
+    Expect(204,Game.Level==2 && !Game.Done() && Game.Sorted() && Game.Notch==5);
+    Shot(207,TEXT("Sorted.png"));
+    Tap(211,EKeys::P);
+    Shot(217,TEXT("WeightHelp.png"));
+    Tap(221,EKeys::P);
+    Tap(227,EKeys::Tab);
+    Tap(231,EKeys::Down);
+    Tap(235,EKeys::Down);
+    Tap(239,EKeys::Enter);
+    Expect(247,Game.Level==8 && Game.Notch==5);
+    Shot(260,TEXT("Weight9.png"));
+    Tap(264,EKeys::Three);
+    Shot(272,TEXT("WeightChoice.png"));
+    Tap(277,EKeys::V);
+    Tap(282,EKeys::H);
+    Shot(289,TEXT("WeightPlan.png"));
+    Tap(292,EKeys::V);
+    Tap(298,EKeys::M);
+    Tap(303,EKeys::Enter);
+    Shot(322,TEXT("WeightLift.png"));
+    Expect(347,Game.Turns()==1 && Game.Notch==2 && Port.Notch==2 && !Port.Busy());
+    Tap(351,EKeys::Tab);
+    Tap(357,EKeys::Home);
+    Tap(361,EKeys::Enter);
+    Tap(367,EKeys::M);
+    Tap(371,EKeys::NumPadThree);
+    Tap(375,EKeys::One);
+    Tap(380,EKeys::Three);
+    Tap(385,EKeys::Two);
+    Expect(391,Game.Done() && Game.Notch==2 && Book.Finished(true)==1);
+    Shot(397,TEXT("WeightClear.png"));
+    Tap(403,EKeys::Enter);
+    Expect(408,Game.Level==1 && Game.Turns()==1 && Game.Notch==4);
+    if (Frames==411 && Book.Balance && Game.Level==1 && Game.Turns()==1 && Game.Notch==4)
+        FScreenshotRequest::RequestScreenshot(TEXT("Resumed.png"),true,false);
+    if (Frames==413)
+    {
+        UE_LOG(LogTemp,Display,TEXT("Harbor counterweight verified"));
+        FPlatformMisc::RequestExitWithStatus(false,0);
+    }
+}
+
+#if !UE_BUILD_SHIPPING
+void AHarborHUD::BalanceFilm()
+{
+    const int Frame = Frames-70;
+    if (Frames==1)
+    {
+        Load(0);
+        ChangeService(true);
+        Port.Reduced=false;
+        Angle=-13.;
+        FilmAudio.SetNumZeroed(25*24000);
+    }
+    if (Frame<0) return;
+    const auto Tap = [this,Frame](int At, const FKey& Key)
+    {
+        if (Frame!=At && Frame!=At+2) return;
+        const bool Down = Frame==At;
+        PlayerOwner->InputKey(FInputKeyEventArgs::CreateSimulated(Key,Down?IE_Pressed:IE_Released,Down?1.f:0.f));
+    };
+    if (Frame<300) Angle = -13.+20.*Frame/300.;
+    if (Frame>=380) Angle = 7.-22.*(Frame-380)/370.;
+    Tap(37,EKeys::Three);
+    Tap(95,EKeys::One);
+    Tap(161,EKeys::Three);
+    Tap(194,EKeys::Two);
+    Tap(276,EKeys::Tab);
+    Tap(306,EKeys::Down);
+    Tap(321,EKeys::Down);
+    Tap(336,EKeys::Right);
+    Tap(351,EKeys::Right);
+    Tap(376,EKeys::Enter);
+    Tap(413,EKeys::H);
+    Tap(459,EKeys::Enter);
+    Tap(514,EKeys::F);
+    Tap(591,EKeys::F);
+    Tap(600,EKeys::V);
+    Tap(613,EKeys::H);
+    Tap(648,EKeys::V);
+    Tap(663,EKeys::Enter);
+    if (Frame<750)
+        FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Weight%04d.png"),Frame),true,false);
+    if (Frame==755)
+    {
+        const auto Audio = MakeArrayView(reinterpret_cast<const uint8*>(FilmAudio.GetData()),FilmAudio.Num()*2);
+        const bool Saved = FFileHelper::SaveArrayToFile(Audio,*(FPaths::ProjectSavedDir()/TEXT("Weight.raw")));
+        const bool Valid = Saved && Book.Balance && Book.Best[0]==2 && Game.Level==8 && Game.Turns()==2 &&
+            Game.Notch==4 && Game.Hint().Distance==Game.Par-2 && !Diagram && !Port.Busy();
+        UE_LOG(LogTemp,Display,TEXT("Counterweight film verified %d"),Valid?1:0);
+        FPlatformMisc::RequestExitWithStatus(false,Valid?0:55);
     }
 }
 

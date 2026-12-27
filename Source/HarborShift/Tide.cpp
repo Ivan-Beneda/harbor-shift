@@ -74,6 +74,7 @@ void FPort::MakeSea(AActor* Parent)
     {
         auto* Tint = UMaterialInstanceDynamic::Create(Surface, Sea);
         Tint->SetVectorParameterValue(TEXT("Color"), Ink(Colors[I]));
+        Tint->SetVectorParameterValue(TEXT("Finish"), I ? FLinearColor(0,.31f,0) : FLinearColor(0,.26f,-1));
         Sea->SetMaterial(I, Tint);
     }
     Waves.SetNum(Tide::Rows * Tide::Columns);
@@ -88,6 +89,8 @@ void FPort::Ripples()
     const bool First = LastTide < 0;
     if (!First && Seconds - LastTide < Tide::Interval) return;
     LastTide = Seconds;
+    if (auto* Water = Cast<UMaterialInstanceDynamic>(Sea->GetMaterial(0)))
+        Water->SetScalarParameterValue(TEXT("WaterSeconds"),float(Seconds));
     using namespace Tide;
     for (int I = 0; I < Rows; ++I)
     for (int J = 0; J < Columns; ++J)
@@ -108,8 +111,10 @@ void FPort::Ripples()
         const double Drift = Seconds * Seed.FRandRange(.45f, 1.15f) + Phase;
         const double Bright = .5 + .5 * FMath::Cos(Drift * 1.74);
         const double X = Seed.FRandRange(-910, 2780) + 10 * FMath::Sin(Drift * .8);
-        const double Y = Seed.FRandRange(-2650, 2650) + 38 * FMath::Cos(Drift * .42);
-        const double Band = Seed.FRandRange(1.7f, 5.f) * (.22 + .78 * Bright);
+        const bool DawnBand = Balance && I % 3 == 0;
+        const double Y = (DawnBand ? -EndY-369.+Seed.FRandRange(-239,239) : Seed.FRandRange(-2650, 2650))
+            + 38 * FMath::Cos(Drift * .42);
+        const double Band = Seed.FRandRange(1.7f, 5.f) * (.22 + .78 * Bright) * (DawnBand ? 2.2 : 1.);
         const double Len = Seed.FRandRange(21, 100) * (Layer ? .6 : 1.2) * (.75 + Bright * .5);
         for (int J = 0; J < Pairs; ++J)
         {
@@ -127,7 +132,12 @@ void FPort::Ripples()
 
     if (First)
     {
-        Sea->CreateMeshSection(0, Waves, Grid(Rows, Columns), Slopes, {}, {}, {}, false);
+        TArray<FVector2D> UV;
+        UV.Reserve(Waves.Num());
+        for (int I=0; I<Rows; ++I)
+            for (int J=0; J<Columns; ++J)
+                UV.Emplace(double(I)/(Rows-1),double(J)/(Columns-1));
+        Sea->CreateMeshSection(0, Waves, Grid(Rows, Columns), Slopes, UV, {}, {}, false);
         const auto Index = Ribbons();
         for (int I = 0; I < 2; ++I)
             Sea->CreateMeshSection(I+1, Glints[I], Index, {}, {}, {}, {}, false);

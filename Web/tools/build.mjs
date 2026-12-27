@@ -12,6 +12,17 @@ for (const [i, watch] of timetable.entries()) {
   assert.notDeepEqual(stacks(game), stages[i].start);
   assert.ok(nightHint(game, watch.signals), 'Unsolvable night watch ' + (i + 1));
 }
+for (let i = 1; i <= game.shifts(); i++) {
+  const par = game.openBalance(i);
+  assert.equal(par, game.balancePar(i));
+  for (let j = 0; j < par; j++) {
+    const move = game.hint();
+    const pair = [Math.floor(move / 10) - 1, (move % 10) - 1];
+    assert.equal(game.afterLift(...pair), par - j - 1);
+    assert.ok(game.moveCargo(...pair));
+  }
+  assert.ok(game.solved() && game.notch() === game.target());
+}
 await mkdir('dist', { recursive: true });
 await build({
   entryPoints: ['src/main.js'],

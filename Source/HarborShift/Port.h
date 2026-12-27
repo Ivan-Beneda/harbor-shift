@@ -4,6 +4,7 @@
 #include "Yard.h"
 
 class ACameraActor;
+class UExponentialHeightFogComponent;
 class UMaterialInterface;
 class UDirectionalLightComponent;
 class UPointLightComponent;
@@ -29,6 +30,7 @@ struct FPort
     UStaticMesh* Cone = nullptr;
     UMaterialInterface* Surface = nullptr;
     ACameraActor* View = nullptr;
+    UExponentialHeightFogComponent* Haze = nullptr;
 
     TArray<AActor*> Scenery;
     TArray<AActor*> Crates;
@@ -41,6 +43,17 @@ struct FPort
     UDirectionalLightComponent* Sun[4]{};
     UPointLightComponent* Lamps[8]{};
     bool Night = false;
+    bool Balance = false;
+    bool BuiltWinch = false;
+    AActor* Pulley = nullptr;
+    AActor* Weight = nullptr;
+    AActor* Chain = nullptr;
+    AActor* GoalFlag = nullptr;
+    AActor* Wings[3][2]{};
+    int Notch = 0;
+    int PreviousNotch = 0;
+    int TargetNotch = 0;
+    double WeightZ(double Stop) const { return 94. + (Head - 243.) * Stop / 6.; }
     int Closed = -1;
     AActor* Tugboat = nullptr;
     AActor* Foam = nullptr;
@@ -72,7 +85,7 @@ struct FPort
     bool Busy() const { return Progress < 1.0; }
     void Init(APlayerController* Player);
     void Rebuild(const Harbor::Shift& Game);
-    void SetNight(bool Enabled);
+    void SetLight(bool NightWatch, bool Dawn);
     void BeginTransfer(const Harbor::Shift& Game, Harbor::Move M);
     void Update(double Dt, double Angle, int Mark, double Aspect);
     void Cleanup();
@@ -83,6 +96,8 @@ private:
     void Coast();
     void Quay();
     void Crane();
+    void Winch();
+    void UpdateWinch();
     void Deck();
     AActor* Freight(int Color);
     int BuildTug();

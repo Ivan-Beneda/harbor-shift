@@ -9,6 +9,8 @@ import {
   quay,
   crane,
   barrier,
+  winch,
+  gulls,
   coast,
   tug,
   lights,
@@ -46,6 +48,7 @@ export class Harbour {
     render.shadowMap.type = T.PCFShadowMap;
     render.shadowMap.autoUpdate = false;
     this.scene.background = new T.Color(0x71bfc8);
+    this.scene.fog = new T.Fog(0x9db9be, 35, 67);
     const hemisphere = new T.HemisphereLight(0xfffaf1, 0xacc9d8, 1.96),
       sun = new T.DirectionalLight(0xfff0d7, 2.38);
     sun.position.set(-11, 21, 9);
@@ -66,6 +69,11 @@ export class Harbour {
     this.sun = sun;
     this.hemisphere = hemisphere;
     this.night = false;
+    this.dawn = false;
+    this.heightNow = -1;
+    this.gulls = gulls();
+    this.gulls.root.visible = false;
+    this.scene.add(this.gulls.root);
     this.gate = barrier();
     this.gate.visible = false;
     this.lamps = [-1, 0, 1].map(() => new T.PointLight(0xffdfad, 36, 8, 2));
@@ -139,30 +147,42 @@ export class Harbour {
     }
     this.scene.add(this.halo);
   }
-  service(night, closed) {
+  service(night, closed, height, goal) {
     this.gate.visible = closed >= 0;
     if (closed >= 0) this.gate.position.x = slot(closed, this.count);
-    if (this.night === night) return;
+    const dawn = height >= 0;
+    this.heightNow = height;
+    this.goal = goal;
+    if (this.winch && !this.flight) this.winch.set(height, goal);
+    if (this.night === night && this.dawn === dawn) return;
+    this.dawn = dawn;
+    this.gulls.root.visible = dawn;
+    this.ocean.material.uniforms.dawn.value = Number(dawn);
     this.night = night;
-    this.lanterns.visible = night;
-    this.sun.color.setHex(night ? 0x94bbff : 0xfff0d7);
-    this.sun.intensity = night ? 0.85 : 2.38;
-    this.hemisphere.color.setHex(night ? 0x92b5ff : 0xfffaf1);
-    this.hemisphere.groundColor.setHex(night ? 0x5875c6 : 0xacc9d8);
-    this.hemisphere.intensity = night ? 0.81 : 1.96;
+    this.lanterns.visible = night || dawn;
+    this.sun.color.setHex(dawn ? 0xffb779 : night ? 0x94bbff : 0xfff0d7);
+    this.scene.fog.color.setHex(dawn ? 0xb9967a : night ? 0x15344a : 0x9db9be);
+    this.sun.position.set(-11, dawn ? 13 : 21, 9);
+    this.sun.intensity = dawn ? 2.82 : night ? 0.85 : 2.38;
+    this.hemisphere.color.setHex(dawn ? 0xffe6f4 : night ? 0x92b5ff : 0xfffaf1);
+    this.hemisphere.groundColor.setHex(dawn ? 0x8c88c6 : night ? 0x5875c6 : 0xacc9d8);
+    this.hemisphere.intensity = night ? 0.93 : dawn ? 1.52 : 1.78;
     this.ocean.material.uniforms.night.value = Number(night);
     this.renderer.shadowMap.needsUpdate = true;
   }
-  setBoard(stacks, deep) {
+  setBoard(stacks, deep, balance) {
     const n = stacks.length;
     this.flight = null;
     this.selected = -1;
     this.hover = -1;
-    if (this.count !== n || this.depth !== deep) {
+    if (this.count !== n || this.depth !== deep || !!this.winch !== balance) {
       discard(this.scene, this.deck);
       this.count = n;
       this.depth = deep;
-      this.deck = quay(n, deep);
+      this.deck = quay(n, deep, balance);
+      discard(this.scene, this.winch?.root);
+      this.winch = balance ? winch(n, deep) : null;
+      if (this.winch) this.scene.add(this.winch.root);
       this.scene.add(this.deck);
       this.ocean.material.uniforms.pierSpan.value = (n - 1) * 1.56 + 3.46;
       this.rig.truck.position.y = beamY(deep);
@@ -203,8 +223,8 @@ export class Harbour {
       aspect = this.width / this.height;
     const pitch = rad(28 + (aspect < 1.46 ? 4 : 0));
     const size = Math.max(
-      (this.count - 1) * 3.12 + 7.24,
-      (9.54 + (this.depth - 2) * 1.26 + Math.abs(Math.sin(a)) * 1.68) * aspect
+      (this.count - 1) * 3.12 + (this.winch && this.width < 630 ? 8.19 : 7.24),
+      (10.16 + (this.depth - 2) * 1.3 + Math.abs(Math.sin(a)) * 1.86) * aspect
     );
     const centerY = this.depth === 2 ? 2.18 : 2.76;
     const target = new T.Vector3(0, centerY, 0.35);
@@ -288,6 +308,7 @@ export class Harbour {
     this.flight = {
       crate,
       travelFrom: this.carX,
+      startHeight: this.heightNow,
       x0: crate.position.x,
       y0: crate.position.y,
       x1: slot(to, this.count),
@@ -312,6 +333,7 @@ export class Harbour {
         ? mix(park, f.y0 + 0.585, (t - 0.123) / 0.133)
         : mix(cy + 0.585, park, (t - 0.861) / 0.139);
     this.positionHook(hookX, hookY);
+    this.winch?.set(mix(f.startHeight, this.heightNow, move), this.goal);
     f.crate.position.set(cx, cy, 0);
     if (t >= 1) {
       f.crate.position.set(f.x1, f.y1, 0);
@@ -323,6 +345,7 @@ export class Harbour {
     if (!this.ready) return;
     const t = reduced ? 0 : time;
     this.ocean.material.uniforms.time.value = t;
+    if (this.dawn) this.gulls.fly(t);
     const px = ((t * 0.46 + 21.4) % 45) - 22.5;
     this.ship.position.set(
       px,
